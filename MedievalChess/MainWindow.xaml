@@ -8,31 +8,18 @@
         ResizeMode="NoResize"
         Background="#14100C">
 
-    <Grid>
-        <views:MainMenuView>
-            <views:MainMenuView.Style>
-                <Style TargetType="UserControl">
-                    <Setter Property="Visibility" Value="Visible"/>
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsInGame}" Value="True">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </views:MainMenuView.Style>
-        </views:MainMenuView>
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
 
-        <views:GameBoardView>
-            <views:GameBoardView.Style>
-                <Style TargetType="UserControl">
-                    <Setter Property="Visibility" Value="Collapsed"/>
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsInGame}" Value="True">
-                            <Setter Property="Visibility" Value="Visible"/>
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </views:GameBoardView.Style>
-        </views:GameBoardView>
+    <Grid>
+        <views:MainMenuView DataContext="{Binding GameBoard}"
+                            Visibility="{Binding DataContext.IsMenuVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
+
+        <views:GameBoardView DataContext="{Binding GameBoard}"
+                             Visibility="{Binding DataContext.IsGameVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
+
+        <views:ReplayView DataContext="{Binding Replay}"
+                          Visibility="{Binding DataContext.IsReplayVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
     </Grid>
 </Window>

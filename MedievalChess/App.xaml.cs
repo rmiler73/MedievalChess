@@ -2,6 +2,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using MedievalChess.Core;
 using MedievalChess.Engine;
+using MedievalChess.Persistence;
 using MedievalChess.ViewModels;
 using MedievalChess.Views.Styles;
 
@@ -21,11 +22,17 @@ public partial class App : Application
         services.AddSingleton<IChessEngine, StockfishEngine>();
         services.AddSingleton<HintService>();
 
+        // Trwałość danych (SQLite + ustawienia JSON)
+        services.AddSingleton<IGameRepository, SqliteGameRepository>();
+        services.AddSingleton<SettingsService>();
+
         // Zasoby wizualne
         services.AddSingleton<PieceSetProvider>();
 
         // ViewModele i Okno główne
         services.AddSingleton<GameBoardViewModel>();
+        services.AddSingleton<ReplayViewModel>();
+        services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();
 
         _serviceProvider = services.BuildServiceProvider();

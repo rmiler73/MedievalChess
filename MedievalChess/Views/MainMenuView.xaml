@@ -25,7 +25,6 @@
 
                 <Separator Background="#5A4224" Margin="0,0,0,8"/>
 
-                <!-- Poziom trudności -->
                 <TextBlock Text="POZIOM PRZECIWNIKA" Style="{StaticResource SectionLabelStyle}"/>
                 <ComboBox ItemsSource="{Binding DifficultyProfiles}"
                           SelectedItem="{Binding SelectedDifficulty}"
@@ -42,7 +41,6 @@
                     </ComboBox.ItemTemplate>
                 </ComboBox>
 
-                <!-- Wybór koloru -->
                 <TextBlock Text="TWÓJ KOLOR" Style="{StaticResource SectionLabelStyle}" Margin="0,14,0,5"/>
                 <StackPanel Orientation="Horizontal" Margin="0,2,0,4">
                     <RadioButton Content="Białe (zaczynasz)"
@@ -56,7 +54,6 @@
                                  Style="{StaticResource MedievalRadioButtonStyle}"/>
                 </StackPanel>
 
-                <!-- Zestaw figur -->
                 <TextBlock Text="ZESTAW FIGUR" Style="{StaticResource SectionLabelStyle}" Margin="0,14,0,5"/>
                 <ComboBox ItemsSource="{Binding AvailablePieceSets}"
                           SelectedItem="{Binding SelectedPieceSet}"
@@ -64,7 +61,6 @@
                           FontSize="14"
                           Padding="10,7"/>
 
-                <!-- Opcje rozgrywki -->
                 <TextBlock Text="OPCJE ROZGRYWKI" Style="{StaticResource SectionLabelStyle}" Margin="0,14,0,5"/>
                 <CheckBox Content="Podświetlaj legalne ruchy"
                           IsChecked="{Binding ShowLegalMoves}"
@@ -81,12 +77,16 @@
 
                 <Separator Background="#5A4224" Margin="0,18,0,18"/>
 
-                <!-- Główne przyciski -->
                 <Button Content="⚜ Rozpocznij partię"
                         Command="{Binding NewGameCommand}"
                         Style="{StaticResource MedievalPrimaryButtonStyle}"
                         FontSize="17"
                         Padding="18,12"
+                        Margin="0,0,0,10"/>
+
+                <Button Content="📜 Archiwum partii"
+                        Command="{Binding DataContext.OpenReplayCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        Style="{StaticResource MedievalButtonStyle}"
                         Margin="0,0,0,10"/>
 
                 <Button Content="✖ Wyjdź z gry"

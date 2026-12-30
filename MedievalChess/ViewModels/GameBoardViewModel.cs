@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using MedievalChess.Core;
 using MedievalChess.Core.Models;
 using MedievalChess.Engine;
+using MedievalChess.Persistence;
 using MedievalChess.Views.Styles;
 
 namespace MedievalChess.ViewModels;
@@ -33,6 +34,9 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     private readonly IChessEngine _engine;
     private readonly HintService _hintService;
     private readonly PieceSetProvider _pieceSetProvider;
+    private readonly IGameRepository _gameRepository;
+    private readonly SettingsService _settingsService;
+    private readonly GameSettings _settings;
 
     private BoardState _board = new();
     private Square? _selectedSquare;
@@ -40,6 +44,10 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     private List<Move>? _pendingPromotionMoves;
     private Move? _activeHintMove;
     private CancellationTokenSource? _turnCts;
+
+    private long? _savedGameId;
+    private bool _currentGameSaved;
+    private DateTime _gameStartedAt = DateTime.Now;
 
     public event Func<EngineMoveVisual, CancellationToken, Task>? EngineMoveAnimationRequested;
     public event Action<EngineMoveVisual>? EngineMoveLandingFlashRequested;
@@ -54,13 +62,13 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private DifficultyProfile _selectedDifficulty;
     [ObservableProperty] private string _selectedPieceSet;
-    [ObservableProperty] private bool _playAsWhite = true;
+    [ObservableProperty] private bool _playAsWhite;
     [ObservableProperty] private bool _playAsBlack;
 
-    [ObservableProperty] private bool _showLegalMoves = true;
-    [ObservableProperty] private bool _showThreatenedSquares = true;
-    [ObservableProperty] private bool _enableHints = true;
-    [ObservableProperty] private bool _allowUndo = true;
+    [ObservableProperty] private bool _showLegalMoves;
+    [ObservableProperty] private bool _showThreatenedSquares;
+    [ObservableProperty] private bool _enableHints;
+    [ObservableProperty] private bool _allowUndo;
 
     [ObservableProperty] private bool _isInGame;
     [ObservableProperty] private bool _isEndConfirmVisible;
@@ -79,15 +87,28 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     public GameBoardViewModel(
         IChessEngine engine,
         HintService hintService,
-        PieceSetProvider pieceSetProvider)
+        PieceSetProvider pieceSetProvider,
+        IGameRepository gameRepository,
+        SettingsService settingsService)
     {
         _engine = engine;
         _hintService = hintService;
         _pieceSetProvider = pieceSetProvider;
+        _gameRepository = gameRepository;
+        _settingsService = settingsService;
 
         AvailablePieceSets = _pieceSetProvider.GetAvailableSets();
-        _selectedPieceSet = AvailablePieceSets[0];
-        _selectedDifficulty = DifficultyPresets.Get(DifficultyLevel.Page);
+        _settings = _settingsService.Load();
+
+        // Bezpośrednie ustawienie pól zapobiega zbędnemu wywołaniu zapisu i nadpisania ustawień przy starcie
+        _selectedDifficulty = DifficultyPresets.Get(_settings.Difficulty);
+        _selectedPieceSet = ResolvePieceSetName(_settings.PieceSetName);
+        _playAsWhite = _settings.PlayerColor == PieceColor.White;
+        _playAsBlack = _settings.PlayerColor == PieceColor.Black;
+        _showLegalMoves = _settings.ShowLegalMoves;
+        _showThreatenedSquares = _settings.ShowThreatenedSquares;
+        _enableHints = _settings.EnableHints;
+        _allowUndo = _settings.AllowUndo;
 
         for (int r = 0; r < 8; r++)
         {
@@ -100,6 +121,15 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await _gameRepository.InitializeAsync();
+        }
+        catch (Exception ex)
+        {
+            SetHintMessage($"Archiwum niedostępne: {ex.Message}");
+        }
+
         try
         {
             StatusTitle = "Budzenie silnika...";
@@ -122,21 +152,41 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
             EnableHints = true;
         }
         StatusMessage = $"{value.Title}: {value.Subtitle}";
+        SaveCurrentSettings();
         RefreshBoardVisuals();
     }
 
-    partial void OnSelectedPieceSetChanged(string value) => RefreshBoardVisuals();
-    partial void OnShowLegalMovesChanged(bool value) => RefreshBoardVisuals();
-    partial void OnShowThreatenedSquaresChanged(bool value) => RefreshBoardVisuals();
+    partial void OnSelectedPieceSetChanged(string value)
+    {
+        SaveCurrentSettings();
+        RefreshBoardVisuals();
+    }
+
+    partial void OnShowLegalMovesChanged(bool value)
+    {
+        SaveCurrentSettings();
+        RefreshBoardVisuals();
+    }
+
+    partial void OnShowThreatenedSquaresChanged(bool value)
+    {
+        SaveCurrentSettings();
+        RefreshBoardVisuals();
+    }
+
+    partial void OnEnableHintsChanged(bool value) => SaveCurrentSettings();
+    partial void OnAllowUndoChanged(bool value) => SaveCurrentSettings();
 
     partial void OnPlayAsWhiteChanged(bool value)
     {
         if (value && PlayAsBlack) PlayAsBlack = false;
+        SaveCurrentSettings();
     }
 
     partial void OnPlayAsBlackChanged(bool value)
     {
         if (value && PlayAsWhite) PlayAsWhite = false;
+        SaveCurrentSettings();
     }
 
     [RelayCommand]
@@ -146,6 +196,10 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         ClearAllMoveVisuals();
 
         _board = new BoardState();
+        _savedGameId = null;
+        _currentGameSaved = false;
+        _gameStartedAt = DateTime.Now;
+
         _selectedSquare = null;
         _selectedLegalMoves.Clear();
         _pendingPromotionMoves = null;
@@ -168,11 +222,11 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void RequestEndGame()
+    private async Task RequestEndGameAsync()
     {
         if (IsGameOver || _board.History.Count == 0)
         {
-            ReturnToMenu();
+            await ReturnToMenuAsync();
             return;
         }
 
@@ -186,9 +240,13 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void ReturnToMenu()
+    private async Task ReturnToMenuAsync()
     {
         CancelOngoingTurn();
+
+        if (_board.History.Count > 0 && !_currentGameSaved)
+            await SaveCurrentGameAsync();
+
         ClearAllMoveVisuals();
         ClearSelection();
         ClearHint();
@@ -328,6 +386,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         ClearSelection();
         ClearHint();
         IsGameOver = false;
+        _currentGameSaved = false;
 
         RebuildMoveHistory();
         UpdateStatusFromBoard();
@@ -341,11 +400,18 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         ClearHint();
 
         MoveGenerator.MakeMove(_board, move);
+        _currentGameSaved = false;
         RebuildMoveHistory();
         UpdateStatusFromBoard();
         RefreshBoardVisuals();
 
-        if (!IsGameOver && _board.SideToMove != PlayerColor)
+        if (IsGameOver)
+        {
+            await SaveCurrentGameAsync();
+            return;
+        }
+
+        if (_board.SideToMove != PlayerColor)
         {
             await ExecuteEngineTurnAsync();
         }
@@ -375,7 +441,6 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
             Move move = engineMove.Value;
             var visual = BuildEngineMoveVisual(move);
 
-            // Chwilowo ukrywamy figurę (i wieżę przy roszadzie) na polu startowym, żeby nie było podwójnej kopii w trakcie lotu
             var hiddenSquares = new HashSet<Square> { move.From };
             if (visual.RookFrom.HasValue)
                 hiddenSquares.Add(visual.RookFrom.Value);
@@ -390,11 +455,15 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
                 return;
 
             var record = MoveGenerator.MakeMove(_board, move);
+            _currentGameSaved = false;
             RebuildMoveHistory();
             UpdateStatusFromBoard(lastEngineRecord: record);
             RefreshBoardVisuals();
 
             EngineMoveLandingFlashRequested?.Invoke(visual);
+
+            if (IsGameOver)
+                await SaveCurrentGameAsync();
         }
         catch (OperationCanceledException)
         {
@@ -411,6 +480,51 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         {
             if (ReferenceEquals(_turnCts, myCts))
                 IsEngineThinking = false;
+        }
+    }
+
+    private async Task SaveCurrentGameAsync()
+    {
+        if (_board.History.Count == 0)
+            return;
+
+        GameStatus status = MoveGenerator.GetGameStatus(_board);
+        string result = PgnSerializer.GetResultToken(status);
+        string whitePlayer = PlayerColor == PieceColor.White ? "Gracz" : $"Komputer ({SelectedDifficulty.Title})";
+        string blackPlayer = PlayerColor == PieceColor.Black ? "Gracz" : $"Komputer ({SelectedDifficulty.Title})";
+
+        var metadata = new PgnMetadata(
+            EventName: $"MedievalChess ({SelectedDifficulty.Title})",
+            PlayedAt: _gameStartedAt,
+            WhitePlayer: whitePlayer,
+            BlackPlayer: blackPlayer,
+            Result: result,
+            Difficulty: SelectedDifficulty.Level,
+            InputMode: InputMode.ScreenBoard);
+
+        string pgn = PgnSerializer.Export(_board, metadata);
+
+        var record = new SavedGameRecord(
+            Id: _savedGameId,
+            PlayedAt: _gameStartedAt,
+            WhitePlayer: whitePlayer,
+            BlackPlayer: blackPlayer,
+            PlayerColor: PlayerColor,
+            Difficulty: SelectedDifficulty.Level,
+            InputMode: InputMode.ScreenBoard,
+            Result: result,
+            Status: status,
+            PlyCount: _board.History.Count,
+            Pgn: pgn);
+
+        try
+        {
+            _savedGameId = await _gameRepository.SaveAsync(record);
+            _currentGameSaved = true;
+        }
+        catch (Exception ex)
+        {
+            SetHintMessage($"Nie udało się zapisać partii: {ex.Message}");
         }
     }
 
@@ -590,6 +704,32 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
             string blackSan = (i + 1 < history.Count) ? history[i + 1].San : string.Empty;
             MovePairs.Add(new MovePairItem(history[i].MoveNumber, whiteSan, blackSan));
         }
+    }
+
+    private string ResolvePieceSetName(string savedName)
+    {
+        string normalized = savedName switch
+        {
+            "Medieval" => PieceSetProvider.MedievalSetName,
+            "Classic" => PieceSetProvider.ClassicSetName,
+            _ => savedName
+        };
+
+        return AvailablePieceSets.FirstOrDefault(s =>
+                   s.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+               ?? AvailablePieceSets[0];
+    }
+
+    private void SaveCurrentSettings()
+    {
+        _settings.Difficulty = SelectedDifficulty.Level;
+        _settings.PlayerColor = PlayerColor;
+        _settings.PieceSetName = SelectedPieceSet;
+        _settings.ShowLegalMoves = ShowLegalMoves;
+        _settings.ShowThreatenedSquares = ShowThreatenedSquares;
+        _settings.EnableHints = EnableHints;
+        _settings.AllowUndo = AllowUndo;
+        _settingsService.Save(_settings);
     }
 
     private void ClearAllMoveVisuals()

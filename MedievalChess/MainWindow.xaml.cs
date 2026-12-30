@@ -5,9 +5,9 @@ namespace MedievalChess;
 
 public partial class MainWindow : Window
 {
-    private readonly GameBoardViewModel _viewModel;
+    private readonly MainWindowViewModel _viewModel;
 
-    public MainWindow(GameBoardViewModel viewModel)
+    public MainWindow(MainWindowViewModel viewModel)
     {
         InitializeComponent();
         _viewModel = viewModel;
