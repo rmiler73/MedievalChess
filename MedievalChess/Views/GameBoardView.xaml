@@ -145,10 +145,55 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Karta wyboru koloru bierek przed rozpoczęciem partii -->
+        <Style x:Key="ColorChoiceCardButtonStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource ParchmentTextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="14,18"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="CardBorder"
+                                BorderBrush="#8E6A2D"
+                                BorderThickness="1.6"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#2D1E14" Offset="0.0"/>
+                                    <GradientStop Color="#1E140D" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CardBorder" Property="BorderBrush" Value="#F4D680"/>
+                                <Setter TargetName="CardBorder" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="CardBorder" Property="Background">
+                                    <Setter.Value>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#473020" Offset="0.0"/>
+                                            <GradientStop Color="#2C1D13" Offset="1.0"/>
+                                        </LinearGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter Property="Foreground" Value="#FFF6DE"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="CardBorder" Property="BorderBrush" Value="#FFE9A8"/>
+                                <Setter TargetName="CardBorder" Property="Background" Value="#20150E"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <Grid>
-        <!-- PEŁNOEKRANOWA SCENA 3D (podłoże przesuwa się i pochyla razem z szachownicą) -->
+        <!-- PEŁNOEKRANOWA SCENA 3D (podłoże wyświetla się również pod oknem wyboru koloru) -->
         <Viewport3D x:Name="BoardViewport"
                     ClipToBounds="True"
                     MouseLeftButtonDown="OnViewportMouseLeftButtonDown"
@@ -165,7 +210,7 @@
             </Viewport3D.Camera>
         </Viewport3D>
 
-        <!-- Subtelna winieta skupiająca wzrok na szachownicy -->
+        <!-- Subtelna winieta skupiająca wzrok na środku stołu -->
         <Border IsHitTestVisible="False">
             <Border.Background>
                 <RadialGradientBrush Center="0.5,0.52" GradientOrigin="0.5,0.5" RadiusX="0.72" RadiusY="0.68">
@@ -180,7 +225,8 @@
         <StackPanel VerticalAlignment="Top"
                     HorizontalAlignment="Right"
                     Width="222"
-                    Margin="0,24,22,0">
+                    Margin="0,24,22,0"
+                    Visibility="{Binding IsBoardUiVisible, Converter={StaticResource BoolToVis}}">
             <Button Content="💡 Podpowiedź"
                     Command="{Binding RequestHintCommand}"
                     Visibility="{Binding EnableHints, Converter={StaticResource BoolToVis}}"
@@ -220,6 +266,99 @@
                            TextWrapping="Wrap"/>
             </Border>
         </StackPanel>
+
+        <!-- Nakładka wyboru koloru przed pokazaniem szachownicy (tło rękopisu pozostaje dobrze widoczne) -->
+        <Border Background="#48100B08"
+                Visibility="{Binding IsColorSelectionPending, Converter={StaticResource BoolToVis}}">
+            <Border Style="{StaticResource MedievalPanelStyle}"
+                    Width="470"
+                    Padding="32,26"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.82" Color="Black"/>
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="⚔ WYBIERZ KOLOR"
+                               FontFamily="{StaticResource MedievalHeadingFont}"
+                               FontSize="24"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource GoldTextBrush}"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,6"/>
+
+                    <TextBlock Text="Jakim kolorem chcesz zagrać?"
+                               FontFamily="{StaticResource MedievalBodyFont}"
+                               FontSize="15"
+                               Foreground="{StaticResource ParchmentTextBrush}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               Margin="0,0,0,16"/>
+
+                    <Separator Background="#5A4224" Margin="0,0,0,18"/>
+
+                    <UniformGrid Columns="2" Margin="0,0,0,18">
+                        <Button Command="{Binding ChooseColorAndStartCommand}"
+                                CommandParameter="White"
+                                Style="{StaticResource ColorChoiceCardButtonStyle}"
+                                Margin="0,0,8,0">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Image Source="{Binding WhiteKingPreview}"
+                                       Width="72"
+                                       Height="72"
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       Margin="0,0,0,8"/>
+                                <TextBlock Text="Białe"
+                                           FontFamily="{StaticResource MedievalHeadingFont}"
+                                           FontSize="18"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource GoldTextBrush}"
+                                           HorizontalAlignment="Center"/>
+                                <TextBlock Text="Zaczynasz partię"
+                                           FontFamily="{StaticResource MedievalBodyFont}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource MutedTextBrush}"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button Command="{Binding ChooseColorAndStartCommand}"
+                                CommandParameter="Black"
+                                Style="{StaticResource ColorChoiceCardButtonStyle}"
+                                Margin="8,0,0,0">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Image Source="{Binding BlackKingPreview}"
+                                       Width="72"
+                                       Height="72"
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       Margin="0,0,0,8"/>
+                                <TextBlock Text="Czarne"
+                                           FontFamily="{StaticResource MedievalHeadingFont}"
+                                           FontSize="18"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource GoldTextBrush}"
+                                           HorizontalAlignment="Center"/>
+                                <TextBlock Text="Przeciwnik zaczyna"
+                                           FontFamily="{StaticResource MedievalBodyFont}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource MutedTextBrush}"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Button>
+                    </UniformGrid>
+
+                    <Button Content="Anuluj"
+                            Command="{Binding ReturnToMenuCommand}"
+                            Style="{StaticResource MedievalButtonStyle}"
+                            Width="180"
+                            HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+        </Border>
 
         <!-- Nakładka wyboru promocji piona -->
         <Border Background="#CC140E0A"

@@ -11,10 +11,14 @@
 
 	<ItemGroup>
 	  <None Remove="Assets\Images\title_bg.jpeg" />
+	  <None Remove="Assets\Textures\board_bg.jpeg" />
 	</ItemGroup>
 
 	<ItemGroup>
 	  <Content Include="Assets\Images\title_bg.jpeg">
+	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+	  </Content>
+	  <Content Include="Assets\Textures\board_bg.jpeg">
 	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 	  </Content>
 	</ItemGroup>	

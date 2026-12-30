@@ -66,6 +66,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     private DateTime _gameStartedAt = DateTime.Now;
 
     public event Action? BoardStateVisualsUpdated;
+    public event Func<CancellationToken, Task>? BoardSetupAnimationRequested;
     public event Func<EngineMoveVisual, CancellationToken, Task>? EngineMoveAnimationRequested;
     public event Action<EngineMoveVisual>? EngineMoveLandingFlashRequested;
     public event Action<MoveArrowVisual?>? LastMoveArrowChanged;
@@ -75,7 +76,10 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     public ObservableCollection<MovePairItem> MovePairs { get; } = [];
 
     public IReadOnlyList<DifficultyProfile> DifficultyProfiles { get; } = DifficultyPresets.All;
-    public IReadOnlyList<string> AvailablePieceSets { get; }
+    public string SelectedPieceSet => PieceSetProvider.MedievalSetName;
+
+    public ImageSource? WhiteKingPreview { get; }
+    public ImageSource? BlackKingPreview { get; }
 
     public IReadOnlyList<MusicSourceOption> TitleMusicSources { get; } =
     [
@@ -95,7 +99,6 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     ];
 
     [ObservableProperty] private DifficultyProfile _selectedDifficulty;
-    [ObservableProperty] private string _selectedPieceSet;
     [ObservableProperty] private bool _playAsWhite;
     [ObservableProperty] private bool _playAsBlack;
 
@@ -125,6 +128,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _engineErrorMessage = string.Empty;
 
     [ObservableProperty] private bool _isInGame;
+    [ObservableProperty] private bool _isColorSelectionPending;
+    [ObservableProperty] private bool _isSettingUpBoard;
     [ObservableProperty] private bool _isEndConfirmVisible;
 
     [ObservableProperty] private string _statusTitle = "Gotów do partii";
@@ -137,6 +142,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isGameOver;
 
     public PieceColor PlayerColor => PlayAsWhite ? PieceColor.White : PieceColor.Black;
+    public bool IsBoardUiVisible => !IsColorSelectionPending;
     public bool IsCustomMusicUrlSelected => SelectedTitleMusicSource.Id == TitleMusicService.SourceCustomUrl;
     public string TitleMusicHint => SelectedTitleMusicSource.Hint;
     public bool IsOnlineTtsSelected => SelectedTtsProvider.Id is VoiceAnnouncerService.ProviderOpenAi
@@ -165,11 +171,9 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _voiceAnnouncer = voiceAnnouncer;
         _titleMusic = titleMusic;
 
-        AvailablePieceSets = _pieceSetProvider.GetAvailableSets();
         _settings = _settingsService.Load();
 
         _selectedDifficulty = DifficultyPresets.Get(_settings.Difficulty);
-        _selectedPieceSet = ResolvePieceSetName(_settings.PieceSetName);
         _playAsWhite = _settings.PlayerColor == PieceColor.White;
         _playAsBlack = _settings.PlayerColor == PieceColor.Black;
         _showLegalMoves = _settings.ShowLegalMoves;
@@ -194,6 +198,9 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
         ApplyAudioSettings();
 
+        WhiteKingPreview = FindKingPreview(PieceColor.White);
+        BlackKingPreview = FindKingPreview(PieceColor.Black);
+
         for (int r = 0; r < 8; r++)
         {
             for (int c = 0; c < 8; c++)
@@ -201,6 +208,20 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         }
 
         RefreshBoardVisuals();
+    }
+
+    private ImageSource? FindKingPreview(PieceColor color)
+    {
+        for (int r = 0; r < 8; r++)
+        {
+            for (int c = 0; c < 8; c++)
+            {
+                if (_board[new Square(r, c)] is { } piece && piece.Color == color && piece.Type == PieceType.King)
+                    return _pieceSetProvider.GetPieceImage(piece, SelectedPieceSet);
+            }
+        }
+
+        return null;
     }
 
     public void SetTitleScreenActive(bool isActive)
@@ -237,6 +258,11 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         }
     }
 
+    partial void OnIsColorSelectionPendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsBoardUiVisible));
+    }
+
     partial void OnSelectedDifficultyChanged(DifficultyProfile value)
     {
         if (value.DefaultHintsEnabled)
@@ -245,12 +271,6 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
             EnableHints = true;
         }
         StatusMessage = $"{value.Title}: {value.Subtitle}";
-        SaveCurrentSettings();
-        RefreshBoardVisuals();
-    }
-
-    partial void OnSelectedPieceSetChanged(string value)
-    {
         SaveCurrentSettings();
         RefreshBoardVisuals();
     }
@@ -340,12 +360,14 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     partial void OnPlayAsWhiteChanged(bool value)
     {
         if (value && PlayAsBlack) PlayAsBlack = false;
+        OnPropertyChanged(nameof(PlayerColor));
         SaveCurrentSettings();
     }
 
     partial void OnPlayAsBlackChanged(bool value)
     {
         if (value && PlayAsWhite) PlayAsWhite = false;
+        OnPropertyChanged(nameof(PlayerColor));
         SaveCurrentSettings();
     }
 
@@ -425,7 +447,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private async Task NewGameAsync()
+    private void NewGame()
     {
         CancelOngoingTurn();
         _voiceAnnouncer.Stop();
@@ -448,22 +470,93 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         IsPromotionPending = false;
         IsEndConfirmVisible = false;
         IsGameOver = false;
+        IsSettingUpBoard = false;
+        IsColorSelectionPending = true;
         IsInGame = true;
 
+        StatusTitle = "Wybierz kolor";
+        StatusMessage = "Jakim kolorem chcesz zagrać?";
+
         RebuildMoveHistory();
+        RefreshBoardVisuals();
+
+        _soundEffects.Play(SoundEffectType.UiClick);
+    }
+
+    [RelayCommand]
+    private async Task ChooseColorAndStartAsync(string? colorName)
+    {
+        if (!IsInGame || !IsColorSelectionPending)
+            return;
+
+        bool asWhite = !string.Equals(colorName, "Black", StringComparison.OrdinalIgnoreCase);
+        SetPlayerColor(asWhite);
+
+        bool willPlaySetup = BoardSetupAnimationRequested is not null;
+
+        // Ustawiamy IsSettingUpBoard zanim zniknie okno wyboru, aby po pokazaniu szachownicy bierki nie mignęły
+        IsSettingUpBoard = willPlaySetup;
+        IsColorSelectionPending = false;
+
         RefreshBoardVisuals();
         UpdateStatusFromBoard();
 
         _soundEffects.Play(SoundEffectType.UiClick);
 
+        if (_board.SideToMove == PlayerColor)
+            _ = _voiceAnnouncer.SpeakAsync(MedievalPhraseBuilder.BuildGameStartAnnouncement(SelectedDifficulty.Title));
+
+        if (willPlaySetup && BoardSetupAnimationRequested is { } setupHandler)
+        {
+            var setupCts = new CancellationTokenSource();
+            var setupToken = setupCts.Token;
+            _turnCts = setupCts;
+
+            try
+            {
+                await setupHandler.Invoke(setupToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                IsSettingUpBoard = false;
+                if (ReferenceEquals(_turnCts, setupCts))
+                {
+                    _turnCts.Dispose();
+                    _turnCts = null;
+                }
+            }
+
+            if (setupToken.IsCancellationRequested || !IsInGame)
+                return;
+        }
+
         if (_board.SideToMove != PlayerColor)
         {
             await ExecuteEngineTurnAsync();
         }
+    }
+
+    private void SetPlayerColor(bool asWhite)
+    {
+        if (asWhite)
+        {
+            _playAsBlack = false;
+            _playAsWhite = true;
+        }
         else
         {
-            _ = _voiceAnnouncer.SpeakAsync(MedievalPhraseBuilder.BuildGameStartAnnouncement(SelectedDifficulty.Title));
+            _playAsWhite = false;
+            _playAsBlack = true;
         }
+
+        OnPropertyChanged(nameof(PlayAsWhite));
+        OnPropertyChanged(nameof(PlayAsBlack));
+        OnPropertyChanged(nameof(PlayerColor));
+        SaveCurrentSettings();
     }
 
     [RelayCommand]
@@ -499,6 +592,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _pendingPromotionMoves = null;
         IsPromotionPending = false;
         IsEndConfirmVisible = false;
+        IsColorSelectionPending = false;
+        IsSettingUpBoard = false;
         IsEngineThinking = false;
         IsInGame = false;
         UpdateStatusFromBoard();
@@ -507,7 +602,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SquareClickAsync(BoardSquareViewModel? squareVm)
     {
-        if (squareVm is null || !IsInGame || IsEngineThinking || IsPromotionPending || IsEndConfirmVisible || IsGameOver)
+        if (squareVm is null || !IsInGame || IsColorSelectionPending || IsSettingUpBoard || IsEngineThinking || IsPromotionPending || IsEndConfirmVisible || IsGameOver)
             return;
 
         if (_board.SideToMove != PlayerColor)
@@ -576,7 +671,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RequestHintAsync()
     {
-        if (!EnableHints || !IsInGame || IsEngineThinking || IsEndConfirmVisible || IsGameOver || _board.SideToMove != PlayerColor)
+        if (!EnableHints || !IsInGame || IsColorSelectionPending || IsSettingUpBoard || IsEngineThinking || IsEndConfirmVisible || IsGameOver || _board.SideToMove != PlayerColor)
             return;
 
         CancelOngoingTurn();
@@ -616,7 +711,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void UndoMove()
     {
-        if (!AllowUndo || !IsInGame || IsEngineThinking || IsEndConfirmVisible || _board.History.Count == 0)
+        if (!AllowUndo || !IsInGame || IsColorSelectionPending || IsSettingUpBoard || IsEngineThinking || IsEndConfirmVisible || _board.History.Count == 0)
             return;
 
         _voiceAnnouncer.Stop();
@@ -978,20 +1073,6 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         }
     }
 
-    private string ResolvePieceSetName(string savedName)
-    {
-        string normalized = savedName switch
-        {
-            "Medieval" => PieceSetProvider.MedievalSetName,
-            "Classic" => PieceSetProvider.ClassicSetName,
-            _ => savedName
-        };
-
-        return AvailablePieceSets.FirstOrDefault(s =>
-                   s.Equals(normalized, StringComparison.OrdinalIgnoreCase))
-               ?? AvailablePieceSets[0];
-    }
-
     private void ApplyAudioSettings()
     {
         double vol = Math.Clamp(MasterVolumePercent / 100.0, 0.0, 1.0);
@@ -1016,7 +1097,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     {
         _settings.Difficulty = SelectedDifficulty.Level;
         _settings.PlayerColor = PlayerColor;
-        _settings.PieceSetName = SelectedPieceSet;
+        _settings.PieceSetName = PieceSetProvider.MedievalSetName;
         _settings.ShowLegalMoves = ShowLegalMoves;
         _settings.ShowThreatenedSquares = ShowThreatenedSquares;
         _settings.EnableHints = EnableHints;
