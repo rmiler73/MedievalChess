@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
+using MedievalChess.Audio;
 using MedievalChess.Core;
 using MedievalChess.Engine;
 using MedievalChess.Persistence;
@@ -25,6 +26,10 @@ public partial class App : Application
         // Trwałość danych (SQLite + ustawienia JSON)
         services.AddSingleton<IGameRepository, SqliteGameRepository>();
         services.AddSingleton<SettingsService>();
+
+        // Audio i lektor średniowieczny
+        services.AddSingleton<ISoundEffectService, SoundEffectService>();
+        services.AddSingleton<IVoiceAnnouncer, VoiceAnnouncerService>();
 
         // Zasoby wizualne
         services.AddSingleton<PieceSetProvider>();

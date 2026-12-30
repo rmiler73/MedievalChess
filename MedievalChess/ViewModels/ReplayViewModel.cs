@@ -3,6 +3,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using MedievalChess.Audio;
 using MedievalChess.Core;
 using MedievalChess.Core.Models;
 using MedievalChess.Engine;
@@ -74,6 +75,7 @@ public sealed partial class ReplayViewModel : ObservableObject, IDisposable
 {
     private readonly IGameRepository _gameRepository;
     private readonly PieceSetProvider _pieceSetProvider;
+    private readonly ISoundEffectService _soundEffects;
     private readonly DispatcherTimer _autoPlayTimer;
 
     private string _activePieceSet = PieceSetProvider.MedievalSetName;
@@ -126,10 +128,14 @@ public sealed partial class ReplayViewModel : ObservableObject, IDisposable
     public string AutoPlayButtonText => IsAutoPlaying ? "⏸ Pauza" : "▶ Graj";
     public string PlyProgressText => $"{CurrentPly} / {TotalPlies}";
 
-    public ReplayViewModel(IGameRepository gameRepository, PieceSetProvider pieceSetProvider)
+    public ReplayViewModel(
+        IGameRepository gameRepository,
+        PieceSetProvider pieceSetProvider,
+        ISoundEffectService soundEffects)
     {
         _gameRepository = gameRepository;
         _pieceSetProvider = pieceSetProvider;
+        _soundEffects = soundEffects;
         _selectedSpeed = SpeedOptions[1];
 
         _autoPlayTimer = new DispatcherTimer
@@ -511,7 +517,6 @@ public sealed partial class ReplayViewModel : ObservableObject, IDisposable
             hiddenSquares.Add(new Square(row, moveRecord.Move.IsCastlingKingside ? 7 : 0));
         }
 
-        // Pokazujemy pozycję sprzed ruchu z ukrytą ruszającą się figurą oraz strzałkę kierunku
         RefreshBoardVisuals(overrideBoard: boardBefore, overrideLastMove: moveRecord.Move, hiddenPieceSquares: hiddenSquares);
         MoveArrowChanged?.Invoke(visual.Arrow);
 
@@ -528,6 +533,11 @@ public sealed partial class ReplayViewModel : ObservableObject, IDisposable
             RefreshBoardVisuals();
             UpdateMovePairHighlight();
             NotifyNavigationProperties();
+
+            BoardState boardAfter = _snapshots[toPly];
+            GameStatus statusAfter = MoveGenerator.GetGameStatus(boardAfter);
+            PieceColor playerColor = SelectedGame?.Record.PlayerColor ?? PieceColor.White;
+            _soundEffects.PlayForMove(moveRecord, statusAfter, playerColor);
 
             if (toPly >= _moves.Count)
                 StopAutoPlay();

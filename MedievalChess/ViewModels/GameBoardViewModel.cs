@@ -2,6 +2,7 @@
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using MedievalChess.Audio;
 using MedievalChess.Core;
 using MedievalChess.Core.Models;
 using MedievalChess.Engine;
@@ -11,6 +12,11 @@ using MedievalChess.Views.Styles;
 namespace MedievalChess.ViewModels;
 
 public sealed record MovePairItem(int Number, string WhiteSan, string BlackSan);
+
+public sealed record TtsProviderOption(string Id, string Label, string VoiceHint)
+{
+    public override string ToString() => Label;
+}
 
 public sealed record MoveArrowVisual(
     int FromVisualRow,
@@ -36,6 +42,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     private readonly PieceSetProvider _pieceSetProvider;
     private readonly IGameRepository _gameRepository;
     private readonly SettingsService _settingsService;
+    private readonly ISoundEffectService _soundEffects;
+    private readonly IVoiceAnnouncer _voiceAnnouncer;
     private readonly GameSettings _settings;
 
     private BoardState _board = new();
@@ -60,6 +68,15 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     public IReadOnlyList<DifficultyProfile> DifficultyProfiles { get; } = DifficultyPresets.All;
     public IReadOnlyList<string> AvailablePieceSets { get; }
 
+    public IReadOnlyList<TtsProviderOption> TtsProviders { get; } =
+    [
+        new(VoiceAnnouncerService.ProviderPiper, "Piper AI — Polski męski (Offline + Cache)", "Lokalny głos AI (pl_PL-darkman-medium) bez internetu i bez klucza API."),
+        new(VoiceAnnouncerService.ProviderOffline, "Wbudowany głos Windows (Offline)", "Używa zainstalowanego głosu polskiego Windows (bez klucza API)."),
+        new(VoiceAnnouncerService.ProviderOpenAi, "OpenAI TTS (Online + Cache)", "Głos np. onyx, ash, fable (puste = onyx)."),
+        new(VoiceAnnouncerService.ProviderElevenLabs, "ElevenLabs (Online + Cache)", "Wklej Voice ID z panelu ElevenLabs (puste = domyślny głos)."),
+        new(VoiceAnnouncerService.ProviderAzure, "Azure Speech (Online + Cache)", "Np. pl-PL-MarekNeural lub pl-PL-ZofiaNeural (puste = Marek).")
+    ];
+
     [ObservableProperty] private DifficultyProfile _selectedDifficulty;
     [ObservableProperty] private string _selectedPieceSet;
     [ObservableProperty] private bool _playAsWhite;
@@ -69,6 +86,18 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _showThreatenedSquares;
     [ObservableProperty] private bool _enableHints;
     [ObservableProperty] private bool _allowUndo;
+
+    [ObservableProperty] private bool _soundEffectsEnabled;
+    [ObservableProperty] private bool _voiceAnnouncerEnabled;
+    [ObservableProperty] private int _masterVolumePercent;
+    [ObservableProperty] private TtsProviderOption _selectedTtsProvider;
+    [ObservableProperty] private string _ttsApiKey;
+    [ObservableProperty] private string _ttsVoiceId;
+    [ObservableProperty] private string _ttsRegion;
+    [ObservableProperty] private bool _isAudioSettingsOpen;
+    [ObservableProperty] private bool _isTestingVoice;
+    [ObservableProperty] private string _audioStatusMessage = string.Empty;
+    [ObservableProperty] private bool _hasAudioStatusMessage;
 
     [ObservableProperty] private bool _isInGame;
     [ObservableProperty] private bool _isEndConfirmVisible;
@@ -83,24 +112,33 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isGameOver;
 
     public PieceColor PlayerColor => PlayAsWhite ? PieceColor.White : PieceColor.Black;
+    public bool IsOnlineTtsSelected => SelectedTtsProvider.Id is VoiceAnnouncerService.ProviderOpenAi
+        or VoiceAnnouncerService.ProviderElevenLabs
+        or VoiceAnnouncerService.ProviderAzure;
+    public bool IsAzureTtsSelected => SelectedTtsProvider.Id == VoiceAnnouncerService.ProviderAzure;
+    public string TtsVoiceHint => SelectedTtsProvider.VoiceHint;
+    public string VolumeDisplayText => $"{MasterVolumePercent}%";
 
     public GameBoardViewModel(
         IChessEngine engine,
         HintService hintService,
         PieceSetProvider pieceSetProvider,
         IGameRepository gameRepository,
-        SettingsService settingsService)
+        SettingsService settingsService,
+        ISoundEffectService soundEffects,
+        IVoiceAnnouncer voiceAnnouncer)
     {
         _engine = engine;
         _hintService = hintService;
         _pieceSetProvider = pieceSetProvider;
         _gameRepository = gameRepository;
         _settingsService = settingsService;
+        _soundEffects = soundEffects;
+        _voiceAnnouncer = voiceAnnouncer;
 
         AvailablePieceSets = _pieceSetProvider.GetAvailableSets();
         _settings = _settingsService.Load();
 
-        // Bezpośrednie ustawienie pól zapobiega zbędnemu wywołaniu zapisu i nadpisania ustawień przy starcie
         _selectedDifficulty = DifficultyPresets.Get(_settings.Difficulty);
         _selectedPieceSet = ResolvePieceSetName(_settings.PieceSetName);
         _playAsWhite = _settings.PlayerColor == PieceColor.White;
@@ -109,6 +147,18 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _showThreatenedSquares = _settings.ShowThreatenedSquares;
         _enableHints = _settings.EnableHints;
         _allowUndo = _settings.AllowUndo;
+
+        _soundEffectsEnabled = _settings.SoundEffectsEnabled;
+        _voiceAnnouncerEnabled = _settings.VoiceAnnouncerEnabled;
+        _masterVolumePercent = Math.Clamp((int)Math.Round(_settings.Volume * 100.0), 0, 100);
+        _selectedTtsProvider = TtsProviders.FirstOrDefault(p =>
+                                   p.Id.Equals(_settings.TtsProvider, StringComparison.OrdinalIgnoreCase))
+                               ?? TtsProviders[0];
+        _ttsApiKey = _settings.TtsApiKey ?? string.Empty;
+        _ttsVoiceId = _settings.TtsVoiceId ?? string.Empty;
+        _ttsRegion = string.IsNullOrWhiteSpace(_settings.TtsRegion) ? "westeurope" : _settings.TtsRegion;
+
+        ApplyAudioSettings();
 
         for (int r = 0; r < 8; r++)
         {
@@ -177,6 +227,53 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     partial void OnEnableHintsChanged(bool value) => SaveCurrentSettings();
     partial void OnAllowUndoChanged(bool value) => SaveCurrentSettings();
 
+    partial void OnSoundEffectsEnabledChanged(bool value)
+    {
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnVoiceAnnouncerEnabledChanged(bool value)
+    {
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnMasterVolumePercentChanged(int value)
+    {
+        OnPropertyChanged(nameof(VolumeDisplayText));
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnSelectedTtsProviderChanged(TtsProviderOption value)
+    {
+        OnPropertyChanged(nameof(IsOnlineTtsSelected));
+        OnPropertyChanged(nameof(IsAzureTtsSelected));
+        OnPropertyChanged(nameof(TtsVoiceHint));
+        ClearAudioStatus();
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnTtsApiKeyChanged(string value)
+    {
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnTtsVoiceIdChanged(string value)
+    {
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnTtsRegionChanged(string value)
+    {
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
     partial void OnPlayAsWhiteChanged(bool value)
     {
         if (value && PlayAsBlack) PlayAsBlack = false;
@@ -190,9 +287,57 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void OpenAudioSettings()
+    {
+        ClearAudioStatus();
+        IsAudioSettingsOpen = true;
+    }
+
+    [RelayCommand]
+    private void CloseAudioSettings()
+    {
+        _voiceAnnouncer.Stop();
+        IsAudioSettingsOpen = false;
+    }
+
+    [RelayCommand]
+    private async Task TestVoiceAsync()
+    {
+        if (IsTestingVoice)
+            return;
+
+        IsTestingVoice = true;
+        SetAudioStatus("Przygotowuję próbkę głosu...");
+
+        try
+        {
+            SaveCurrentSettings();
+            ApplyAudioSettings();
+            _soundEffects.Play(SoundEffectType.UiClick);
+
+            var result = await _voiceAnnouncer.TestVoiceAsync(MedievalPhraseBuilder.BuildTestPhrase());
+            SetAudioStatus(result.Message);
+        }
+        finally
+        {
+            IsTestingVoice = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ClearVoiceCache()
+    {
+        int removed = _voiceAnnouncer.ClearCache();
+        SetAudioStatus(removed > 0
+            ? $"Usunięto {removed} zapisanych plików głosowych z bufora."
+            : "Bufor głosowy jest już pusty.");
+    }
+
+    [RelayCommand]
     private async Task NewGameAsync()
     {
         CancelOngoingTurn();
+        _voiceAnnouncer.Stop();
         ClearAllMoveVisuals();
 
         _board = new BoardState();
@@ -205,6 +350,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _pendingPromotionMoves = null;
         ClearHint();
 
+        IsAudioSettingsOpen = false;
         IsEngineThinking = false;
         IsPromotionPending = false;
         IsEndConfirmVisible = false;
@@ -215,9 +361,15 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         RefreshBoardVisuals();
         UpdateStatusFromBoard();
 
+        _soundEffects.Play(SoundEffectType.UiClick);
+
         if (_board.SideToMove != PlayerColor)
         {
             await ExecuteEngineTurnAsync();
+        }
+        else
+        {
+            _ = _voiceAnnouncer.SpeakAsync(MedievalPhraseBuilder.BuildGameStartAnnouncement(SelectedDifficulty.Title));
         }
     }
 
@@ -243,6 +395,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     private async Task ReturnToMenuAsync()
     {
         CancelOngoingTurn();
+        _voiceAnnouncer.Stop();
 
         if (_board.History.Count > 0 && !_currentGameSaved)
             await SaveCurrentGameAsync();
@@ -347,6 +500,9 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
                 _activeHintMove = hint.Move;
                 SetHintMessage(hint.Description);
                 RefreshBoardVisuals();
+
+                _soundEffects.Play(SoundEffectType.UiClick);
+                _ = _voiceAnnouncer.SpeakAsync(MedievalPhraseBuilder.BuildHintAnnouncement(_board, hint.Move));
             }
         }
         catch (OperationCanceledException)
@@ -370,6 +526,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         if (!AllowUndo || !IsInGame || IsEngineThinking || IsEndConfirmVisible || _board.History.Count == 0)
             return;
 
+        _voiceAnnouncer.Stop();
         ClearAllMoveVisuals();
 
         int movesToRemove = _board.SideToMove == PlayerColor ? 2 : 1;
@@ -388,6 +545,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         IsGameOver = false;
         _currentGameSaved = false;
 
+        _soundEffects.Play(SoundEffectType.UiClick);
+
         RebuildMoveHistory();
         UpdateStatusFromBoard();
         RefreshBoardVisuals();
@@ -399,11 +558,19 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         ClearSelection();
         ClearHint();
 
-        MoveGenerator.MakeMove(_board, move);
+        var record = MoveGenerator.MakeMove(_board, move);
         _currentGameSaved = false;
         RebuildMoveHistory();
+
+        GameStatus status = MoveGenerator.GetGameStatus(_board);
         UpdateStatusFromBoard();
         RefreshBoardVisuals();
+
+        _soundEffects.PlayForMove(record, status, PlayerColor);
+
+        string? announcement = MedievalPhraseBuilder.BuildPlayerEventAnnouncement(status, PlayerColor);
+        if (announcement is not null)
+            _ = _voiceAnnouncer.SpeakAsync(announcement);
 
         if (IsGameOver)
         {
@@ -457,10 +624,15 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
             var record = MoveGenerator.MakeMove(_board, move);
             _currentGameSaved = false;
             RebuildMoveHistory();
+
+            GameStatus status = MoveGenerator.GetGameStatus(_board);
             UpdateStatusFromBoard(lastEngineRecord: record);
             RefreshBoardVisuals();
 
             EngineMoveLandingFlashRequested?.Invoke(visual);
+
+            _soundEffects.PlayForMove(record, status, PlayerColor);
+            _ = _voiceAnnouncer.SpeakAsync(MedievalPhraseBuilder.BuildEngineMoveAnnouncement(record, status, PlayerColor));
 
             if (IsGameOver)
                 await SaveCurrentGameAsync();
@@ -720,6 +892,21 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
                ?? AvailablePieceSets[0];
     }
 
+    private void ApplyAudioSettings()
+    {
+        double vol = Math.Clamp(MasterVolumePercent / 100.0, 0.0, 1.0);
+        _soundEffects.Configure(SoundEffectsEnabled, vol);
+
+        _settings.SoundEffectsEnabled = SoundEffectsEnabled;
+        _settings.VoiceAnnouncerEnabled = VoiceAnnouncerEnabled;
+        _settings.Volume = vol;
+        _settings.TtsProvider = SelectedTtsProvider.Id;
+        _settings.TtsApiKey = TtsApiKey;
+        _settings.TtsVoiceId = TtsVoiceId;
+        _settings.TtsRegion = TtsRegion;
+        _voiceAnnouncer.Configure(_settings);
+    }
+
     private void SaveCurrentSettings()
     {
         _settings.Difficulty = SelectedDifficulty.Level;
@@ -729,7 +916,26 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _settings.ShowThreatenedSquares = ShowThreatenedSquares;
         _settings.EnableHints = EnableHints;
         _settings.AllowUndo = AllowUndo;
+        _settings.SoundEffectsEnabled = SoundEffectsEnabled;
+        _settings.VoiceAnnouncerEnabled = VoiceAnnouncerEnabled;
+        _settings.Volume = Math.Clamp(MasterVolumePercent / 100.0, 0.0, 1.0);
+        _settings.TtsProvider = SelectedTtsProvider.Id;
+        _settings.TtsApiKey = TtsApiKey;
+        _settings.TtsVoiceId = TtsVoiceId;
+        _settings.TtsRegion = TtsRegion;
         _settingsService.Save(_settings);
+    }
+
+    private void SetAudioStatus(string message)
+    {
+        AudioStatusMessage = message;
+        HasAudioStatusMessage = !string.IsNullOrWhiteSpace(message);
+    }
+
+    private void ClearAudioStatus()
+    {
+        AudioStatusMessage = string.Empty;
+        HasAudioStatusMessage = false;
     }
 
     private void ClearAllMoveVisuals()
@@ -770,5 +976,6 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         CancelOngoingTurn();
+        _voiceAnnouncer.Stop();
     }
 }

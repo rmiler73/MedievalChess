@@ -16,9 +16,11 @@ public sealed class GameSettings
     // Audio i lektor średniowieczny
     public bool SoundEffectsEnabled { get; set; } = true;
     public bool VoiceAnnouncerEnabled { get; set; } = true;
-    public string TtsProvider { get; set; } = "OfflineFallback";
+    public double Volume { get; set; } = 0.85;
+    public string TtsProvider { get; set; } = "PiperOffline";
     public string TtsApiKey { get; set; } = string.Empty;
     public string TtsVoiceId { get; set; } = string.Empty;
+    public string TtsRegion { get; set; } = "westeurope";
 
     // Kamera (Etap 4)
     public int CameraDeviceIndex { get; set; } = 0;
