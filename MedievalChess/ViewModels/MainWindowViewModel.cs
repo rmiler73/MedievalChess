@@ -40,10 +40,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(IsMenuVisible));
         OnPropertyChanged(nameof(IsGameVisible));
         OnPropertyChanged(nameof(IsReplayVisible));
+
+        GameBoard.SetTitleScreenActive(value == AppScreen.Menu);
     }
 
     public async Task InitializeAsync()
     {
+        GameBoard.SetTitleScreenActive(CurrentScreen == AppScreen.Menu);
         await GameBoard.InitializeAsync();
     }
 

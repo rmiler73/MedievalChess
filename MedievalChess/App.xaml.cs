@@ -27,9 +27,10 @@ public partial class App : Application
         services.AddSingleton<IGameRepository, SqliteGameRepository>();
         services.AddSingleton<SettingsService>();
 
-        // Audio i lektor średniowieczny
+        // Audio, muzyka tytułowa i lektor średniowieczny
         services.AddSingleton<ISoundEffectService, SoundEffectService>();
         services.AddSingleton<IVoiceAnnouncer, VoiceAnnouncerService>();
+        services.AddSingleton<ITitleMusicService, TitleMusicService>();
 
         // Zasoby wizualne
         services.AddSingleton<PieceSetProvider>();

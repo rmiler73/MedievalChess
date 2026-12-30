@@ -52,7 +52,7 @@ public static class MedievalPhraseBuilder
 
     public static string BuildTestPhrase()
     {
-        return "Baczność, rycerzu! Skoczek z gie cztery bije na ef sześć. Szach!";
+        return "Rycerzu! Skoczek z gie cztery bije na ef sześć.";
     }
 
     private static string DescribeMove(Piece movedPiece, Move move)

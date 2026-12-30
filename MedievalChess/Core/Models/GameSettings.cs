@@ -13,9 +13,12 @@ public sealed class GameSettings
     public bool EnableHints { get; set; } = true;
     public bool AllowUndo { get; set; } = true;
 
-    // Audio i lektor średniowieczny
+    // Audio, muzyka tytułowa i lektor średniowieczny
     public bool SoundEffectsEnabled { get; set; } = true;
     public bool VoiceAnnouncerEnabled { get; set; } = true;
+    public bool TitleMusicEnabled { get; set; } = true;
+    public string TitleMusicSource { get; set; } = "AncientFM";
+    public string CustomTitleMusicUrl { get; set; } = string.Empty;
     public double Volume { get; set; } = 0.85;
     public string TtsProvider { get; set; } = "PiperOffline";
     public string TtsApiKey { get; set; } = string.Empty;

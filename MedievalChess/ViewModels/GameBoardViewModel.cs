@@ -18,6 +18,11 @@ public sealed record TtsProviderOption(string Id, string Label, string VoiceHint
     public override string ToString() => Label;
 }
 
+public sealed record MusicSourceOption(string Id, string Label, string Hint)
+{
+    public override string ToString() => Label;
+}
+
 public sealed record MoveArrowVisual(
     int FromVisualRow,
     int FromVisualCol,
@@ -27,8 +32,10 @@ public sealed record MoveArrowVisual(
 
 public sealed record EngineMoveVisual(
     MoveArrowVisual Arrow,
+    Piece MovingPiece,
     ImageSource PieceImage,
     Square? RookFrom,
+    Piece? RookPiece,
     int RookFromVisualRow,
     int RookFromVisualCol,
     int RookToVisualRow,
@@ -44,6 +51,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     private readonly SettingsService _settingsService;
     private readonly ISoundEffectService _soundEffects;
     private readonly IVoiceAnnouncer _voiceAnnouncer;
+    private readonly ITitleMusicService _titleMusic;
     private readonly GameSettings _settings;
 
     private BoardState _board = new();
@@ -57,6 +65,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     private bool _currentGameSaved;
     private DateTime _gameStartedAt = DateTime.Now;
 
+    public event Action? BoardStateVisualsUpdated;
     public event Func<EngineMoveVisual, CancellationToken, Task>? EngineMoveAnimationRequested;
     public event Action<EngineMoveVisual>? EngineMoveLandingFlashRequested;
     public event Action<MoveArrowVisual?>? LastMoveArrowChanged;
@@ -67,6 +76,14 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<DifficultyProfile> DifficultyProfiles { get; } = DifficultyPresets.All;
     public IReadOnlyList<string> AvailablePieceSets { get; }
+
+    public IReadOnlyList<MusicSourceOption> TitleMusicSources { get; } =
+    [
+        new(TitleMusicService.SourceAncientFm, "Ancient FM — Średniowiecze i Renesans (Radio)", "Radio internetowe non-profit bez reklam: lutnie, harfy, muzyka dawna."),
+        new(TitleMusicService.SourceRadioRivendell, "Radio Rivendell — Fantasy i folk (Radio)", "Instrumentalne utwory średniowieczne, celtyckie i fantasy."),
+        new(TitleMusicService.SourceLocalFile, "Plik lokalny (Assets\\Audio\\title_music.mp3)", "Odtwarza w pętli Twój własny plik MP3/WAV bez dostępu do internetu."),
+        new(TitleMusicService.SourceCustomUrl, "Własny adres radia (URL)", "Wklej poniżej bezpośredni adres strumienia MP3/AAC.")
+    ];
 
     public IReadOnlyList<TtsProviderOption> TtsProviders { get; } =
     [
@@ -89,15 +106,23 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private bool _soundEffectsEnabled;
     [ObservableProperty] private bool _voiceAnnouncerEnabled;
+    [ObservableProperty] private bool _titleMusicEnabled;
+    [ObservableProperty] private MusicSourceOption _selectedTitleMusicSource;
+    [ObservableProperty] private string _customTitleMusicUrl;
     [ObservableProperty] private int _masterVolumePercent;
     [ObservableProperty] private TtsProviderOption _selectedTtsProvider;
     [ObservableProperty] private string _ttsApiKey;
     [ObservableProperty] private string _ttsVoiceId;
     [ObservableProperty] private string _ttsRegion;
-    [ObservableProperty] private bool _isAudioSettingsOpen;
+
+    [ObservableProperty] private bool _isOptionsOpen;
+    [ObservableProperty] private bool _isExitConfirmOpen;
     [ObservableProperty] private bool _isTestingVoice;
     [ObservableProperty] private string _audioStatusMessage = string.Empty;
     [ObservableProperty] private bool _hasAudioStatusMessage;
+
+    [ObservableProperty] private bool _hasEngineError;
+    [ObservableProperty] private string _engineErrorMessage = string.Empty;
 
     [ObservableProperty] private bool _isInGame;
     [ObservableProperty] private bool _isEndConfirmVisible;
@@ -112,6 +137,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isGameOver;
 
     public PieceColor PlayerColor => PlayAsWhite ? PieceColor.White : PieceColor.Black;
+    public bool IsCustomMusicUrlSelected => SelectedTitleMusicSource.Id == TitleMusicService.SourceCustomUrl;
+    public string TitleMusicHint => SelectedTitleMusicSource.Hint;
     public bool IsOnlineTtsSelected => SelectedTtsProvider.Id is VoiceAnnouncerService.ProviderOpenAi
         or VoiceAnnouncerService.ProviderElevenLabs
         or VoiceAnnouncerService.ProviderAzure;
@@ -126,7 +153,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         IGameRepository gameRepository,
         SettingsService settingsService,
         ISoundEffectService soundEffects,
-        IVoiceAnnouncer voiceAnnouncer)
+        IVoiceAnnouncer voiceAnnouncer,
+        ITitleMusicService titleMusic)
     {
         _engine = engine;
         _hintService = hintService;
@@ -135,6 +163,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _settingsService = settingsService;
         _soundEffects = soundEffects;
         _voiceAnnouncer = voiceAnnouncer;
+        _titleMusic = titleMusic;
 
         AvailablePieceSets = _pieceSetProvider.GetAvailableSets();
         _settings = _settingsService.Load();
@@ -150,6 +179,11 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
         _soundEffectsEnabled = _settings.SoundEffectsEnabled;
         _voiceAnnouncerEnabled = _settings.VoiceAnnouncerEnabled;
+        _titleMusicEnabled = _settings.TitleMusicEnabled;
+        _selectedTitleMusicSource = TitleMusicSources.FirstOrDefault(s =>
+                                        s.Id.Equals(_settings.TitleMusicSource, StringComparison.OrdinalIgnoreCase))
+                                    ?? TitleMusicSources[0];
+        _customTitleMusicUrl = _settings.CustomTitleMusicUrl ?? string.Empty;
         _masterVolumePercent = Math.Clamp((int)Math.Round(_settings.Volume * 100.0), 0, 100);
         _selectedTtsProvider = TtsProviders.FirstOrDefault(p =>
                                    p.Id.Equals(_settings.TtsProvider, StringComparison.OrdinalIgnoreCase))
@@ -169,6 +203,11 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         RefreshBoardVisuals();
     }
 
+    public void SetTitleScreenActive(bool isActive)
+    {
+        _titleMusic.SetMenuActive(isActive);
+    }
+
     public async Task InitializeAsync()
     {
         try
@@ -182,6 +221,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
         try
         {
+            HasEngineError = false;
+            EngineErrorMessage = string.Empty;
             StatusTitle = "Budzenie silnika...";
             StatusMessage = "Przygotowuję przeciwnika (Stockfish)...";
             await _engine.InitializeAsync();
@@ -191,6 +232,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         {
             StatusTitle = "Błąd silnika Stockfish";
             StatusMessage = ex.Message;
+            EngineErrorMessage = $"Błąd silnika Stockfish: {ex.Message}";
+            HasEngineError = true;
         }
     }
 
@@ -234,6 +277,26 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     }
 
     partial void OnVoiceAnnouncerEnabledChanged(bool value)
+    {
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnTitleMusicEnabledChanged(bool value)
+    {
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnSelectedTitleMusicSourceChanged(MusicSourceOption value)
+    {
+        OnPropertyChanged(nameof(IsCustomMusicUrlSelected));
+        OnPropertyChanged(nameof(TitleMusicHint));
+        SaveCurrentSettings();
+        ApplyAudioSettings();
+    }
+
+    partial void OnCustomTitleMusicUrlChanged(string value)
     {
         SaveCurrentSettings();
         ApplyAudioSettings();
@@ -287,17 +350,36 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void OpenAudioSettings()
+    private void OpenOptions()
     {
+        _soundEffects.Play(SoundEffectType.UiClick);
         ClearAudioStatus();
-        IsAudioSettingsOpen = true;
+        IsExitConfirmOpen = false;
+        IsOptionsOpen = true;
     }
 
     [RelayCommand]
-    private void CloseAudioSettings()
+    private void CloseOptions()
     {
+        _soundEffects.Play(SoundEffectType.UiClick);
         _voiceAnnouncer.Stop();
-        IsAudioSettingsOpen = false;
+        _titleMusic.SetDucked(false);
+        IsOptionsOpen = false;
+    }
+
+    [RelayCommand]
+    private void RequestExit()
+    {
+        _soundEffects.Play(SoundEffectType.UiClick);
+        IsOptionsOpen = false;
+        IsExitConfirmOpen = true;
+    }
+
+    [RelayCommand]
+    private void CancelExit()
+    {
+        _soundEffects.Play(SoundEffectType.UiClick);
+        IsExitConfirmOpen = false;
     }
 
     [RelayCommand]
@@ -307,6 +389,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
             return;
 
         IsTestingVoice = true;
+        _titleMusic.SetDucked(true);
         SetAudioStatus("Przygotowuję próbkę głosu...");
 
         try
@@ -317,11 +400,19 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
             var result = await _voiceAnnouncer.TestVoiceAsync(MedievalPhraseBuilder.BuildTestPhrase());
             SetAudioStatus(result.Message);
+            _ = RestoreMusicVolumeAfterDelayAsync(4200);
         }
         finally
         {
             IsTestingVoice = false;
         }
+    }
+
+    private async Task RestoreMusicVolumeAfterDelayAsync(int delayMs)
+    {
+        await Task.Delay(delayMs);
+        if (!IsTestingVoice)
+            _titleMusic.SetDucked(false);
     }
 
     [RelayCommand]
@@ -338,6 +429,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     {
         CancelOngoingTurn();
         _voiceAnnouncer.Stop();
+        _titleMusic.SetMenuActive(false);
         ClearAllMoveVisuals();
 
         _board = new BoardState();
@@ -350,7 +442,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _pendingPromotionMoves = null;
         ClearHint();
 
-        IsAudioSettingsOpen = false;
+        IsOptionsOpen = false;
+        IsExitConfirmOpen = false;
         IsEngineThinking = false;
         IsPromotionPending = false;
         IsEndConfirmVisible = false;
@@ -710,6 +803,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         ImageSource pieceImage = _pieceSetProvider.GetPieceImage(movingPiece, SelectedPieceSet);
 
         Square? rookFrom = null;
+        Piece? rookPiece = null;
         int rookFromVr = 0, rookFromVc = 0, rookToVr = 0, rookToVc = 0;
         ImageSource? rookImage = null;
 
@@ -721,6 +815,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
             if (_board[rFrom] is { } rook)
             {
                 rookFrom = rFrom;
+                rookPiece = rook;
                 rookFromVr = MapRow(rFrom.Row);
                 rookFromVc = MapCol(rFrom.Col);
                 rookToVr = MapRow(rTo.Row);
@@ -738,8 +833,10 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
         return new EngineMoveVisual(
             arrow,
+            movingPiece,
             pieceImage,
             rookFrom,
+            rookPiece,
             rookFromVr,
             rookFromVc,
             rookToVr,
@@ -844,6 +941,7 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
                 var piece = _board[sq];
                 bool isHidden = hiddenPieceSquares is not null && hiddenPieceSquares.Contains(sq);
+                vm.Piece = (piece.HasValue && !isHidden) ? piece : null;
                 vm.PieceImage = (piece.HasValue && !isHidden)
                     ? _pieceSetProvider.GetPieceImage(piece.Value, SelectedPieceSet)
                     : null;
@@ -864,6 +962,8 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
                 vm.IsSafeMoveMarker = isLegal && !isCapture && !isRisky;
             }
         }
+
+        BoardStateVisualsUpdated?.Invoke();
     }
 
     private void RebuildMoveHistory()
@@ -899,12 +999,17 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
 
         _settings.SoundEffectsEnabled = SoundEffectsEnabled;
         _settings.VoiceAnnouncerEnabled = VoiceAnnouncerEnabled;
+        _settings.TitleMusicEnabled = TitleMusicEnabled;
+        _settings.TitleMusicSource = SelectedTitleMusicSource.Id;
+        _settings.CustomTitleMusicUrl = CustomTitleMusicUrl;
         _settings.Volume = vol;
         _settings.TtsProvider = SelectedTtsProvider.Id;
         _settings.TtsApiKey = TtsApiKey;
         _settings.TtsVoiceId = TtsVoiceId;
         _settings.TtsRegion = TtsRegion;
+
         _voiceAnnouncer.Configure(_settings);
+        _titleMusic.Configure(_settings);
     }
 
     private void SaveCurrentSettings()
@@ -918,6 +1023,9 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
         _settings.AllowUndo = AllowUndo;
         _settings.SoundEffectsEnabled = SoundEffectsEnabled;
         _settings.VoiceAnnouncerEnabled = VoiceAnnouncerEnabled;
+        _settings.TitleMusicEnabled = TitleMusicEnabled;
+        _settings.TitleMusicSource = SelectedTitleMusicSource.Id;
+        _settings.CustomTitleMusicUrl = CustomTitleMusicUrl;
         _settings.Volume = Math.Clamp(MasterVolumePercent / 100.0, 0.0, 1.0);
         _settings.TtsProvider = SelectedTtsProvider.Id;
         _settings.TtsApiKey = TtsApiKey;
@@ -977,5 +1085,6 @@ public sealed partial class GameBoardViewModel : ObservableObject, IDisposable
     {
         CancelOngoingTurn();
         _voiceAnnouncer.Stop();
+        _titleMusic.StopImmediate();
     }
 }

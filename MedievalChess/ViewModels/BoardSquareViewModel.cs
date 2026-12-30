@@ -10,6 +10,7 @@ public sealed partial class BoardSquareViewModel : ObservableObject
     [ObservableProperty] private bool _isLightSquare;
     [ObservableProperty] private string _rankLabel = string.Empty;
     [ObservableProperty] private string _fileLabel = string.Empty;
+    [ObservableProperty] private Piece? _piece;
     [ObservableProperty] private ImageSource? _pieceImage;
 
     [ObservableProperty] private bool _isSelected;

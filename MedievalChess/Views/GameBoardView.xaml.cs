@@ -1,33 +1,101 @@
-﻿using System.Windows;
+﻿using System.Globalization;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
-using System.Windows.Shapes;
+using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
+using MedievalChess.Core.Models;
 using MedievalChess.ViewModels;
+using MedievalChess.Views.Styles;
 
 namespace MedievalChess.Views;
 
 public partial class GameBoardView : UserControl
 {
-    private const double TileSize = 680.0 / 8.0;
+    private const int MoveFlightDurationMs = 500;
     private const int ArrowVisibleDurationMs = 3000;
     private const int ArrowFadeOutDurationMs = 500;
 
+    private const double MinCameraElevationDeg = 32.0;
+    private const double MaxCameraElevationDeg = 87.0;
+    private const double TopDown2DThresholdDeg = 68.0;
+
     private GameBoardViewModel? _viewModel;
-    private int _flashGeneration;
+    private bool _sceneBuilt;
+    private bool? _lastCoordsWhiteBottom;
+    private double _cameraElevationDeg = 42.2;
+
     private int _arrowGeneration;
+    private int _flashGeneration;
+
+    private bool IsTopDown2DMode => _cameraElevationDeg >= TopDown2DThresholdDeg;
+
+    private readonly Dictionary<Visual3D, int> _visualToSquareIndex = [];
+    private readonly Dictionary<ImageSource, Material> _piece2DMaterialCache = [];
+
+    private readonly ModelVisual3D[] _tileVisuals = new ModelVisual3D[64];
+    private readonly ModelVisual3D[] _highlightVisuals = new ModelVisual3D[64];
+    private readonly ModelVisual3D[] _shadowVisuals = new ModelVisual3D[64];
+    private readonly ModelVisual3D[] _pieceVisuals = new ModelVisual3D[64];
+    private readonly ModelVisual3D[] _markerVisuals = new ModelVisual3D[64];
+
+    private readonly ModelVisual3D _fileLabelsVisual = new();
+    private readonly ModelVisual3D _rankLabelsVisual = new();
+    private readonly ModelVisual3D _arrowLayerVisual = new();
+    private readonly ModelVisual3D _flightLayerVisual = new();
+    private readonly ModelVisual3D _flashLayerVisual = new();
+
+    private readonly MeshGeometry3D _highlightQuadMesh = ChessPieceMeshFactory.CreateTexturedQuadXZ(-0.495, -0.495, 0.495, 0.495, 0.006);
+    private readonly MeshGeometry3D _frameHighlightMesh = ChessPieceMeshFactory.CreateSquareFrame(0.49, 0.39, 0.008);
+    private readonly MeshGeometry3D _shadowQuadMesh = ChessPieceMeshFactory.CreateTexturedQuadXZ(-0.46, -0.46, 0.46, 0.46, 0.011);
+    private readonly MeshGeometry3D _piece2DQuadMesh = ChessPieceMeshFactory.CreateTexturedQuadXZ(-0.46, -0.46, 0.46, 0.46, 0.020);
+    private readonly MeshGeometry3D _flying2DQuadMesh = ChessPieceMeshFactory.CreateTexturedQuadXZ(-0.46, -0.46, 0.46, 0.46, 0.038);
+    private readonly MeshGeometry3D _safeMoveDiscMesh = ChessPieceMeshFactory.CreateFlatDisc(0.165, 0.028);
+    private readonly MeshGeometry3D _riskyMoveDiscMesh = ChessPieceMeshFactory.CreateFlatDisc(0.185, 0.028);
+    private readonly MeshGeometry3D _captureRingMesh = ChessPieceMeshFactory.CreateFlatRing(0.35, 0.45, 0.028);
+
+    private Material[] _lightTileMats = null!;
+    private Material[] _darkTileMats = null!;
+    private Material _marquetryFrameTopMat = null!;
+    private Material _frameSideWoodMat = null!;
+    private Material _framePlinthWoodMat = null!;
+    private Material _antiqueBrassMat = null!;
+    private Material _manuscriptFloorMat = null!;
+    private Material _shadowMat = null!;
+
+    private Material _whiteMedievalMat = null!;
+    private Material _blackMedievalMat = null!;
+    private Material _whiteClassicMat = null!;
+    private Material _blackClassicMat = null!;
+
+    private Material _selectedHighlightMat = null!;
+    private Material _lastMoveFromMat = null!;
+    private Material _lastMoveToMat = null!;
+    private Material _lastMoveToFrameMat = null!;
+    private Material _hintHighlightMat = null!;
+    private Material _checkHighlightMat = null!;
+    private Material _threatenedFrameMat = null!;
+    private Material _safeMoveMat = null!;
+    private Material _riskyMoveMat = null!;
 
     public GameBoardView()
     {
         InitializeComponent();
+        InitMaterials();
+        BuildSceneOnce();
+        UpdateCameraTransform();
+
         DataContextChanged += OnDataContextChanged;
+        Loaded += (_, _) => SyncEntireScene();
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (_viewModel is not null)
         {
+            _viewModel.BoardStateVisualsUpdated -= OnBoardStateVisualsUpdated;
             _viewModel.EngineMoveAnimationRequested -= OnEngineMoveAnimationRequested;
             _viewModel.EngineMoveLandingFlashRequested -= OnEngineMoveLandingFlashRequested;
             _viewModel.LastMoveArrowChanged -= OnLastMoveArrowChanged;
@@ -38,295 +106,746 @@ public partial class GameBoardView : UserControl
 
         if (_viewModel is not null)
         {
+            _viewModel.BoardStateVisualsUpdated += OnBoardStateVisualsUpdated;
             _viewModel.EngineMoveAnimationRequested += OnEngineMoveAnimationRequested;
             _viewModel.EngineMoveLandingFlashRequested += OnEngineMoveLandingFlashRequested;
             _viewModel.LastMoveArrowChanged += OnLastMoveArrowChanged;
             _viewModel.ClearVisualEffectsRequested += OnClearVisualEffectsRequested;
+            SyncEntireScene();
         }
+    }
+
+    private void InitMaterials()
+    {
+        _lightTileMats = WoodTextureFactory.GetLightTileTextures()
+            .Select(tex => CreateHighGlossLacquerMaterial(tex, specularOpacity: 165, specularPower: 115))
+            .ToArray();
+
+        _darkTileMats = WoodTextureFactory.GetDarkTileTextures()
+            .Select(tex => CreateHighGlossLacquerMaterial(tex, specularOpacity: 205, specularPower: 128))
+            .ToArray();
+
+        _marquetryFrameTopMat = CreateHighGlossLacquerMaterial(
+            WoodTextureFactory.GetMarquetryFrameTopTexture(),
+            specularOpacity: 185,
+            specularPower: 120);
+
+        _frameSideWoodMat = CreateHighGlossLacquerMaterial(
+            WoodTextureFactory.GetFrameSideWoodTexture(),
+            specularOpacity: 115,
+            specularPower: 85);
+
+        _framePlinthWoodMat = CreateGlossMaterial(
+            Color.FromRgb(38, 22, 13),
+            Color.FromArgb(90, 255, 236, 205),
+            65);
+
+        _antiqueBrassMat = CreateGlossMaterial(
+            Color.FromRgb(166, 128, 58),
+            Color.FromArgb(185, 255, 242, 194),
+            72);
+
+        // Stonowane podłoże z ryciną rękopisu — bez połysku, żeby nie konkurowało z planszą
+        var floorBrush = new ImageBrush(WoodTextureFactory.GetManuscriptFloorTexture())
+        {
+            Stretch = Stretch.Fill,
+            TileMode = TileMode.None
+        };
+        RenderOptions.SetBitmapScalingMode(floorBrush, BitmapScalingMode.HighQuality);
+        floorBrush.Freeze();
+        _manuscriptFloorMat = new DiffuseMaterial(floorBrush);
+        _manuscriptFloorMat.Freeze();
+
+        _whiteMedievalMat = CreateGlossMaterial(Color.FromRgb(239, 226, 198), Color.FromArgb(150, 255, 250, 236), 54);
+        _blackMedievalMat = CreateGlossMaterial(Color.FromRgb(44, 35, 30), Color.FromArgb(170, 200, 168, 128), 58);
+
+        _whiteClassicMat = CreateGlossMaterial(Color.FromRgb(232, 204, 156), Color.FromArgb(145, 255, 246, 222), 50);
+        _blackClassicMat = CreateGlossMaterial(Color.FromRgb(34, 28, 26), Color.FromArgb(165, 185, 176, 168), 62);
+
+        var shadowBrush = new RadialGradientBrush
+        {
+            Center = new Point(0.5, 0.5),
+            GradientOrigin = new Point(0.5, 0.5),
+            RadiusX = 0.5,
+            RadiusY = 0.5
+        };
+        shadowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(182, 8, 5, 3), 0.0));
+        shadowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(118, 8, 5, 3), 0.56));
+        shadowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 8, 5, 3), 1.0));
+        shadowBrush.Freeze();
+        _shadowMat = new DiffuseMaterial(shadowBrush);
+        _shadowMat.Freeze();
+
+        _selectedHighlightMat = CreateFlatMaterial(Color.FromArgb(125, 245, 194, 52));
+        _lastMoveFromMat = CreateFlatMaterial(Color.FromArgb(80, 245, 186, 52));
+        _lastMoveToMat = CreateFlatMaterial(Color.FromArgb(115, 245, 200, 68));
+        _lastMoveToFrameMat = CreateFlatMaterial(Color.FromArgb(215, 255, 240, 162));
+        _hintHighlightMat = CreateFlatMaterial(Color.FromArgb(120, 52, 211, 153));
+        _checkHighlightMat = CreateFlatMaterial(Color.FromArgb(170, 215, 34, 34));
+        _threatenedFrameMat = CreateFlatMaterial(Color.FromArgb(205, 232, 69, 69));
+        _safeMoveMat = CreateFlatMaterial(Color.FromArgb(195, 46, 155, 95));
+        _riskyMoveMat = CreateFlatMaterial(Color.FromArgb(210, 224, 64, 36));
+    }
+
+    private void BuildSceneOnce()
+    {
+        if (_sceneBuilt)
+            return;
+        _sceneBuilt = true;
+
+        // 1. Oświetlenie sali zamkowej
+        var lightsGroup = new Model3DGroup();
+        lightsGroup.Children.Add(new AmbientLight(Color.FromRgb(82, 71, 60)));
+        lightsGroup.Children.Add(new DirectionalLight(Color.FromRgb(238, 220, 194), new Vector3D(-0.38, -1.0, -0.58)));
+        lightsGroup.Children.Add(new DirectionalLight(Color.FromRgb(126, 126, 144), new Vector3D(0.48, -0.78, 0.56)));
+        lightsGroup.Children.Add(new PointLight(Color.FromRgb(215, 192, 156), new Point3D(-2.6, 6.4, -3.4)) { Range = 28, ConstantAttenuation = 0.7, LinearAttenuation = 0.04 });
+        BoardViewport.Children.Add(new ModelVisual3D { Content = lightsGroup });
+
+        // 1b. Podłoże z ryciną rękopisu pod stołem (przesuwa się i pochyla wraz z kamerą)
+        BoardViewport.Children.Add(new ModelVisual3D
+        {
+            Content = new GeometryModel3D(
+                ChessPieceMeshFactory.CreateTexturedQuadXZ(-13.5, -13.5, 13.5, 13.5, -0.58),
+                _manuscriptFloorMat)
+        });
+
+        // 2. Schodkowy, masywny korpus szachownicy z lakierowanym intarsjowanym blatem
+        double half = WoodTextureFactory.BoardHalfExtent;
+        var frameGroup = new Model3DGroup();
+
+        frameGroup.Children.Add(new GeometryModel3D(
+            ChessPieceMeshFactory.CreateTexturedQuadXZ(-half, -half, half, half, -0.006),
+            _marquetryFrameTopMat));
+
+        frameGroup.Children.Add(new GeometryModel3D(
+            ChessPieceMeshFactory.CreateBox(-half, -0.11, -half, half, -0.008, half),
+            _frameSideWoodMat));
+
+        frameGroup.Children.Add(new GeometryModel3D(
+            ChessPieceMeshFactory.CreateBox(-(half + 0.03), -0.16, -(half + 0.03), half + 0.03, -0.11, half + 0.03),
+            _antiqueBrassMat));
+
+        frameGroup.Children.Add(new GeometryModel3D(
+            ChessPieceMeshFactory.CreateBox(-(half + 0.08), -0.44, -(half + 0.08), half + 0.08, -0.16, half + 0.08),
+            _frameSideWoodMat));
+
+        frameGroup.Children.Add(new GeometryModel3D(
+            ChessPieceMeshFactory.CreateBox(-(half + 0.15), -0.55, -(half + 0.15), half + 0.15, -0.44, half + 0.15),
+            _framePlinthWoodMat));
+
+        BoardViewport.Children.Add(new ModelVisual3D { Content = frameGroup });
+
+        // 3. 64 pola z lakierowanego forniru (Y = 0)
+        var tileMesh = ChessPieceMeshFactory.CreateBox(-0.5, -0.025, -0.5, 0.5, 0.0, 0.5);
+        for (int i = 0; i < 64; i++)
+        {
+            int vr = i / 8;
+            int vc = i % 8;
+            var (x, z) = GetSquareCenter(vr, vc);
+
+            int variant = (vr * 5 + vc * 3) & 3;
+            Material mat = ((vr + vc) % 2 == 0) ? _lightTileMats[variant] : _darkTileMats[variant];
+
+            var tileVis = new ModelVisual3D
+            {
+                Content = new GeometryModel3D(tileMesh, mat),
+                Transform = new TranslateTransform3D(x, 0, z)
+            };
+
+            _tileVisuals[i] = tileVis;
+            _visualToSquareIndex[tileVis] = i;
+            BoardViewport.Children.Add(tileVis);
+        }
+
+        // 4. Inkrustowane współrzędne na szerokiej ramie orzechowej
+        BoardViewport.Children.Add(_fileLabelsVisual);
+        BoardViewport.Children.Add(_rankLabelsVisual);
+
+        // 5. Podświetlenia pól
+        for (int i = 0; i < 64; i++)
+        {
+            var (x, z) = GetSquareCenter(i / 8, i % 8);
+            var hlVis = new ModelVisual3D { Transform = new TranslateTransform3D(x, 0, z) };
+            _highlightVisuals[i] = hlVis;
+            _visualToSquareIndex[hlVis] = i;
+            BoardViewport.Children.Add(hlVis);
+        }
+
+        // 6. Cienie kontaktowe pod figurami 3D
+        for (int i = 0; i < 64; i++)
+        {
+            var (x, z) = GetSquareCenter(i / 8, i % 8);
+            var shVis = new ModelVisual3D { Transform = new TranslateTransform3D(x, 0, z) };
+            _shadowVisuals[i] = shVis;
+            _visualToSquareIndex[shVis] = i;
+            BoardViewport.Children.Add(shVis);
+        }
+
+        // 7. Figury na polach
+        for (int i = 0; i < 64; i++)
+        {
+            var (x, z) = GetSquareCenter(i / 8, i % 8);
+            var pieceVis = new ModelVisual3D { Transform = new TranslateTransform3D(x, 0, z) };
+            _pieceVisuals[i] = pieceVis;
+            _visualToSquareIndex[pieceVis] = i;
+            BoardViewport.Children.Add(pieceVis);
+        }
+
+        // 8. Znaczniki legalnych ruchów i bić
+        for (int i = 0; i < 64; i++)
+        {
+            var (x, z) = GetSquareCenter(i / 8, i % 8);
+            var mkVis = new ModelVisual3D { Transform = new TranslateTransform3D(x, 0, z) };
+            _markerVisuals[i] = mkVis;
+            _visualToSquareIndex[mkVis] = i;
+            BoardViewport.Children.Add(mkVis);
+        }
+
+        // 9. Warstwy dynamicznych efektów ruchu komputera
+        BoardViewport.Children.Add(_flightLayerVisual);
+        BoardViewport.Children.Add(_flashLayerVisual);
+        BoardViewport.Children.Add(_arrowLayerVisual);
+    }
+
+    private void OnBoardStateVisualsUpdated()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(SyncEntireScene);
+            return;
+        }
+
+        SyncEntireScene();
+    }
+
+    private void SyncEntireScene()
+    {
+        if (_viewModel is null || _viewModel.Squares.Count != 64)
+            return;
+
+        bool isWhiteBottom = _viewModel.PlayAsWhite;
+        if (_lastCoordsWhiteBottom != isWhiteBottom)
+        {
+            _lastCoordsWhiteBottom = isWhiteBottom;
+            RebuildCoordinateLabels(isWhiteBottom);
+        }
+
+        bool isClassicSet = _viewModel.SelectedPieceSet.Equals(PieceSetProvider.ClassicSetName, StringComparison.OrdinalIgnoreCase);
+        bool isTopDown2D = IsTopDown2DMode;
+
+        for (int i = 0; i < 64; i++)
+        {
+            var sqVm = _viewModel.Squares[i];
+
+            if (_tileVisuals[i].Content is GeometryModel3D tileModel)
+            {
+                int variant = (sqVm.Position.Row * 5 + sqVm.Position.Col * 3) & 3;
+                tileModel.Material = sqVm.IsLightSquare ? _lightTileMats[variant] : _darkTileMats[variant];
+            }
+
+            var hlGroup = new Model3DGroup();
+            if (sqVm.IsLastMoveFrom)
+                hlGroup.Children.Add(new GeometryModel3D(_highlightQuadMesh, _lastMoveFromMat));
+
+            if (sqVm.IsLastMoveTo)
+            {
+                hlGroup.Children.Add(new GeometryModel3D(_highlightQuadMesh, _lastMoveToMat));
+                hlGroup.Children.Add(new GeometryModel3D(_frameHighlightMesh, _lastMoveToFrameMat));
+            }
+
+            if (sqVm.IsSelected)
+            {
+                hlGroup.Children.Add(new GeometryModel3D(_highlightQuadMesh, _selectedHighlightMat));
+                hlGroup.Children.Add(new GeometryModel3D(_frameHighlightMesh, _lastMoveToFrameMat));
+            }
+
+            if (sqVm.IsThreatened)
+                hlGroup.Children.Add(new GeometryModel3D(_frameHighlightMesh, _threatenedFrameMat));
+
+            if (sqVm.IsHintSquare)
+                hlGroup.Children.Add(new GeometryModel3D(_highlightQuadMesh, _hintHighlightMat));
+
+            if (sqVm.IsKingInCheck)
+                hlGroup.Children.Add(new GeometryModel3D(_highlightQuadMesh, _checkHighlightMat));
+
+            _highlightVisuals[i].Content = hlGroup.Children.Count > 0 ? hlGroup : null;
+
+            if (sqVm.Piece is { } piece)
+            {
+                if (isTopDown2D && sqVm.PieceImage is not null)
+                {
+                    _shadowVisuals[i].Content = null;
+                    _pieceVisuals[i].Content = new GeometryModel3D(
+                        _piece2DQuadMesh,
+                        GetOrCreate2DPieceMaterial(sqVm.PieceImage));
+                }
+                else
+                {
+                    _shadowVisuals[i].Content = new GeometryModel3D(_shadowQuadMesh, _shadowMat);
+                    _pieceVisuals[i].Content = BuildPieceModel(piece, isClassicSet, isWhiteBottom);
+                }
+            }
+            else
+            {
+                _shadowVisuals[i].Content = null;
+                _pieceVisuals[i].Content = null;
+            }
+
+            if (sqVm.IsRiskyMoveMarker)
+                _markerVisuals[i].Content = new GeometryModel3D(_riskyMoveDiscMesh, _riskyMoveMat);
+            else if (sqVm.IsSafeCaptureMarker)
+                _markerVisuals[i].Content = new GeometryModel3D(_captureRingMesh, _safeMoveMat);
+            else if (sqVm.IsSafeMoveMarker)
+                _markerVisuals[i].Content = new GeometryModel3D(_safeMoveDiscMesh, _safeMoveMat);
+            else
+                _markerVisuals[i].Content = null;
+        }
+    }
+
+    private Material GetOrCreate2DPieceMaterial(ImageSource source)
+    {
+        if (_piece2DMaterialCache.TryGetValue(source, out var cached))
+            return cached;
+
+        const int texSize = 256;
+        double sw = source.Width > 0 ? source.Width : texSize;
+        double sh = source.Height > 0 ? source.Height : texSize;
+        double scale = Math.Min(texSize / sw, texSize / sh);
+        double dw = sw * scale;
+        double dh = sh * scale;
+
+        var dv = new DrawingVisual();
+        using (DrawingContext dc = dv.RenderOpen())
+        {
+            dc.DrawImage(source, new Rect((texSize - dw) / 2.0, (texSize - dh) / 2.0, dw, dh));
+        }
+
+        var rtb = new RenderTargetBitmap(texSize, texSize, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        rtb.Freeze();
+
+        var brush = new ImageBrush(rtb) { Stretch = Stretch.Uniform };
+        brush.Freeze();
+
+        var mat = new DiffuseMaterial(brush);
+        mat.Freeze();
+
+        _piece2DMaterialCache[source] = mat;
+        return mat;
+    }
+
+    private Model3D BuildPieceModel(Piece piece, bool isClassicSet, bool isWhiteBottom)
+    {
+        Material mat = (piece.Color, isClassicSet) switch
+        {
+            (PieceColor.White, true) => _whiteClassicMat,
+            (PieceColor.White, false) => _whiteMedievalMat,
+            (PieceColor.Black, true) => _blackClassicMat,
+            _ => _blackMedievalMat
+        };
+
+        var model = new GeometryModel3D(ChessPieceMeshFactory.GetPieceMesh(piece.Type), mat);
+
+        if (piece.Type == PieceType.Knight)
+        {
+            bool facesAwayFromPlayer = (piece.Color == PieceColor.White) == isWhiteBottom;
+            if (!facesAwayFromPlayer)
+                model.Transform = new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), 180.0));
+        }
+
+        return model;
+    }
+
+    private void RebuildCoordinateLabels(bool isWhiteBottom)
+    {
+        string[] files = isWhiteBottom
+            ? ["a", "b", "c", "d", "e", "f", "g", "h"]
+            : ["h", "g", "f", "e", "d", "c", "b", "a"];
+
+        string[] ranks = isWhiteBottom
+            ? ["8", "7", "6", "5", "4", "3", "2", "1"]
+            : ["1", "2", "3", "4", "5", "6", "7", "8"];
+
+        var fileTex = RenderLabelStrip(files, horizontal: true);
+        var rankTex = RenderLabelStrip(ranks, horizontal: false);
+
+        var fileBrush = new ImageBrush(fileTex);
+        fileBrush.Freeze();
+        var fileMat = new DiffuseMaterial(fileBrush);
+        fileMat.Freeze();
+
+        var rankBrush = new ImageBrush(rankTex);
+        rankBrush.Freeze();
+        var rankMat = new DiffuseMaterial(rankBrush);
+        rankMat.Freeze();
+
+        _fileLabelsVisual.Content = new GeometryModel3D(
+            ChessPieceMeshFactory.CreateTexturedQuadXZ(-4.0, 4.30, 4.0, 4.65, -0.002),
+            fileMat);
+
+        _rankLabelsVisual.Content = new GeometryModel3D(
+            ChessPieceMeshFactory.CreateTexturedQuadXZ(-4.65, -4.0, -4.30, 4.0, -0.002),
+            rankMat);
+    }
+
+    private RenderTargetBitmap RenderLabelStrip(string[] labels, bool horizontal)
+    {
+        int width = horizontal ? 800 : 64;
+        int height = horizontal ? 64 : 800;
+
+        var dv = new DrawingVisual();
+        double dpiScale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var typeface = new Typeface(new FontFamily("Georgia"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+        var inlayBrush = new SolidColorBrush(Color.FromRgb(234, 203, 140));
+        var engraveShadow = new SolidColorBrush(Color.FromArgb(200, 18, 10, 5));
+        inlayBrush.Freeze();
+        engraveShadow.Freeze();
+
+        using (DrawingContext dc = dv.RenderOpen())
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                var ftShadow = new FormattedText(
+                    labels[i],
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    33,
+                    engraveShadow,
+                    dpiScale);
+
+                var ftMain = new FormattedText(
+                    labels[i],
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    33,
+                    inlayBrush,
+                    dpiScale);
+
+                double cellX = horizontal ? i * 100.0 + (100.0 - ftMain.Width) / 2.0 : (64.0 - ftMain.Width) / 2.0;
+                double cellY = horizontal ? (64.0 - ftMain.Height) / 2.0 : i * 100.0 + (100.0 - ftMain.Height) / 2.0;
+
+                dc.DrawText(ftShadow, new Point(cellX + 1.5, cellY + 1.5));
+                dc.DrawText(ftMain, new Point(cellX, cellY));
+            }
+        }
+
+        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    private void OnViewportMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_viewModel is null)
+            return;
+
+        int sqIndex = HitTestSquareIndex(e.GetPosition(BoardViewport));
+        if (sqIndex >= 0 && sqIndex < _viewModel.Squares.Count)
+            _viewModel.SquareClickCommand.Execute(_viewModel.Squares[sqIndex]);
+    }
+
+    private void OnViewportMouseMove(object sender, MouseEventArgs e)
+    {
+        int sqIndex = HitTestSquareIndex(e.GetPosition(BoardViewport));
+        BoardViewport.Cursor = sqIndex >= 0 ? Cursors.Hand : Cursors.Arrow;
+    }
+
+    private void OnViewportMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        bool wasTopDown2D = IsTopDown2DMode;
+
+        _cameraElevationDeg = Math.Clamp(
+            _cameraElevationDeg + (e.Delta > 0 ? 3.5 : -3.5),
+            MinCameraElevationDeg,
+            MaxCameraElevationDeg);
+
+        UpdateCameraTransform();
+
+        if (wasTopDown2D != IsTopDown2DMode)
+            SyncEntireScene();
+    }
+
+    private void UpdateCameraTransform()
+    {
+        double rad = _cameraElevationDeg * Math.PI / 180.0;
+        double tTop = Math.Clamp((_cameraElevationDeg - 42.0) / (MaxCameraElevationDeg - 42.0), 0.0, 1.0);
+        double distance = 16.25 + 0.80 * tTop;
+        double lookYOffset = -0.14 * (1.0 - tTop);
+
+        double y = Math.Sin(rad) * distance;
+        double z = Math.Cos(rad) * distance;
+
+        BoardCamera.Position = new Point3D(0, y, z);
+        BoardCamera.LookDirection = new Vector3D(0, -y + lookYOffset, -z);
+    }
+
+    private int HitTestSquareIndex(Point mousePos)
+    {
+        int foundIndex = -1;
+
+        VisualTreeHelper.HitTest(
+            BoardViewport,
+            null,
+            result =>
+            {
+                if (result is RayMeshGeometry3DHitTestResult rayHit &&
+                    _visualToSquareIndex.TryGetValue(rayHit.VisualHit, out int idx))
+                {
+                    foundIndex = idx;
+                    return HitTestResultBehavior.Stop;
+                }
+                return HitTestResultBehavior.Continue;
+            },
+            new PointHitTestParameters(mousePos));
+
+        return foundIndex;
     }
 
     private void OnLastMoveArrowChanged(MoveArrowVisual? arrow)
     {
         int currentGen = ++_arrowGeneration;
-        PersistentArrowCanvas.Children.Clear();
+        _arrowLayerVisual.Children.Clear();
         if (arrow is null)
             return;
 
-        double x1 = arrow.FromVisualCol * TileSize + TileSize / 2.0;
-        double y1 = arrow.FromVisualRow * TileSize + TileSize / 2.0;
-        double x2 = arrow.ToVisualCol * TileSize + TileSize / 2.0;
-        double y2 = arrow.ToVisualRow * TileSize + TileSize / 2.0;
-
-        double dx = x2 - x1;
-        double dy = y2 - y1;
-        double len = Math.Sqrt(dx * dx + dy * dy);
-        if (len < 1.0)
-            return;
-
-        double ux = dx / len;
-        double uy = dy / len;
-        double px = -uy;
-        double py = ux;
-
-        double startX = x1 + ux * 16.0;
-        double startY = y1 + uy * 16.0;
-        double tipX = x2 - ux * 10.0;
-        double tipY = y2 - uy * 10.0;
-
-        double headLen = 28.0;
-        double headHalfWidth = 14.0;
-        double shaftEndX = tipX - ux * (headLen - 5.0);
-        double shaftEndY = tipY - uy * (headLen - 5.0);
-
-        var layer = new Canvas { Opacity = 0.0 };
+        var (x1, z1) = GetSquareCenter(arrow.FromVisualRow, arrow.FromVisualCol);
+        var (x2, z2) = GetSquareCenter(arrow.ToVisualRow, arrow.ToVisualCol);
 
         Color mainColor = arrow.IsCapture
-            ? Color.FromArgb(230, 232, 78, 54)
-            : Color.FromArgb(230, 245, 204, 72);
+            ? Color.FromRgb(236, 76, 52)
+            : Color.FromRgb(246, 206, 74);
 
-        Color outlineColor = Color.FromArgb(185, 24, 14, 8);
+        var outlineBrush = new SolidColorBrush(Color.FromArgb(200, 22, 13, 8)) { Opacity = 0.0 };
+        var mainBrush = new SolidColorBrush(mainColor) { Opacity = 0.0 };
 
-        // Ciemna obwódka gwarantuje czytelność zarówno na jasnych, jak i ciemnych polach
-        layer.Children.Add(new Line
-        {
-            X1 = startX,
-            Y1 = startY,
-            X2 = shaftEndX,
-            Y2 = shaftEndY,
-            Stroke = new SolidColorBrush(outlineColor),
-            StrokeThickness = 13.0,
-            StrokeStartLineCap = PenLineCap.Round
-        });
+        var group = new Model3DGroup();
+        group.Children.Add(new GeometryModel3D(
+            ChessPieceMeshFactory.CreateFlatArrow(x1, z1, x2, z2, 0.044, 0.10, 0.25, 0.42),
+            new DiffuseMaterial(outlineBrush)));
+        group.Children.Add(new GeometryModel3D(
+            ChessPieceMeshFactory.CreateFlatArrow(x1, z1, x2, z2, 0.049, 0.065, 0.20, 0.36),
+            new DiffuseMaterial(mainBrush)));
 
-        layer.Children.Add(BuildArrowHead(
-            tipX + ux * 2.5, tipY + uy * 2.5,
-            ux, uy, px, py,
-            headLen + 4.0, headHalfWidth + 3.0,
-            outlineColor));
+        _arrowLayerVisual.Children.Add(new ModelVisual3D { Content = group });
 
-        // Główny złoty / karmazynowy trzon i grot strzałki
-        layer.Children.Add(new Line
-        {
-            X1 = startX,
-            Y1 = startY,
-            X2 = shaftEndX,
-            Y2 = shaftEndY,
-            Stroke = new SolidColorBrush(mainColor),
-            StrokeThickness = 7.5,
-            StrokeStartLineCap = PenLineCap.Round
-        });
+        outlineBrush.BeginAnimation(Brush.OpacityProperty, new DoubleAnimation(0.0, 0.85, TimeSpan.FromMilliseconds(200)));
+        mainBrush.BeginAnimation(Brush.OpacityProperty, new DoubleAnimation(0.0, 0.90, TimeSpan.FromMilliseconds(200)));
 
-        layer.Children.Add(BuildArrowHead(
-            tipX, tipY,
-            ux, uy, px, py,
-            headLen, headHalfWidth,
-            mainColor));
-
-        PersistentArrowCanvas.Children.Add(layer);
-
-        layer.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 0.88, TimeSpan.FromMilliseconds(220)));
-        FadeOutAndClearArrowAsync(layer, currentGen);
+        FadeOutAndClearArrowAsync(outlineBrush, mainBrush, currentGen);
     }
 
-    private async void FadeOutAndClearArrowAsync(Canvas layer, int currentGen)
+    private async void FadeOutAndClearArrowAsync(SolidColorBrush outlineBrush, SolidColorBrush mainBrush, int currentGen)
     {
         await Task.Delay(ArrowVisibleDurationMs);
         if (_arrowGeneration != currentGen)
             return;
 
-        layer.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(ArrowFadeOutDurationMs))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-            });
+        var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(ArrowFadeOutDurationMs))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        outlineBrush.BeginAnimation(Brush.OpacityProperty, fade);
+        mainBrush.BeginAnimation(Brush.OpacityProperty, fade);
 
-        await Task.Delay(ArrowFadeOutDurationMs + 40);
+        await Task.Delay(ArrowFadeOutDurationMs + 50);
         if (_arrowGeneration == currentGen)
-            PersistentArrowCanvas.Children.Clear();
+            _arrowLayerVisual.Children.Clear();
     }
 
     private async Task OnEngineMoveAnimationRequested(EngineMoveVisual visual, CancellationToken ct)
     {
-        AnimationCanvas.Children.Clear();
+        _flightLayerVisual.Children.Clear();
+
+        bool isClassicSet = _viewModel?.SelectedPieceSet.Equals(PieceSetProvider.ClassicSetName, StringComparison.OrdinalIgnoreCase) ?? false;
+        bool isWhiteBottom = _viewModel?.PlayAsWhite ?? true;
 
         var arrow = visual.Arrow;
-        AddOriginHalo(arrow.FromVisualRow, arrow.FromVisualCol, arrow.IsCapture);
-        AddSlidingPiece(visual.PieceImage, arrow.FromVisualRow, arrow.FromVisualCol, arrow.ToVisualRow, arrow.ToVisualCol);
+        AddFlyingPiece(visual.MovingPiece, visual.PieceImage, isClassicSet, isWhiteBottom,
+            arrow.FromVisualRow, arrow.FromVisualCol, arrow.ToVisualRow, arrow.ToVisualCol);
 
-        if (visual.RookImage is not null)
+        if (visual.RookPiece is { } rook && visual.RookImage is not null)
         {
-            AddSlidingPiece(
-                visual.RookImage,
+            AddFlyingPiece(rook, visual.RookImage, isClassicSet, isWhiteBottom,
                 visual.RookFromVisualRow, visual.RookFromVisualCol,
                 visual.RookToVisualRow, visual.RookToVisualCol);
         }
 
         try
         {
-            await Task.Delay(500, ct);
+            await Task.Delay(MoveFlightDurationMs, ct);
         }
         finally
         {
-            AnimationCanvas.Children.Clear();
+            _flightLayerVisual.Children.Clear();
         }
+    }
+
+    private void AddFlyingPiece(
+        Piece piece,
+        ImageSource pieceImage,
+        bool isClassicSet,
+        bool isWhiteBottom,
+        int fromVr, int fromVc,
+        int toVr, int toVc)
+    {
+        var (x1, z1) = GetSquareCenter(fromVr, fromVc);
+        var (x2, z2) = GetSquareCenter(toVr, toVc);
+
+        var slideEase = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        var animX = new DoubleAnimation(x1, x2, TimeSpan.FromMilliseconds(MoveFlightDurationMs)) { EasingFunction = slideEase };
+        var animZ = new DoubleAnimation(z1, z2, TimeSpan.FromMilliseconds(MoveFlightDurationMs)) { EasingFunction = slideEase };
+
+        if (IsTopDown2DMode)
+        {
+            var scale = new ScaleTransform3D(1.0, 1.0, 1.0);
+            var translate2D = new TranslateTransform3D(x1, 0, z1);
+            var transformGroup = new Transform3DGroup();
+            transformGroup.Children.Add(scale);
+            transformGroup.Children.Add(translate2D);
+
+            var piece2DVis = new ModelVisual3D
+            {
+                Content = new GeometryModel3D(_flying2DQuadMesh, GetOrCreate2DPieceMaterial(pieceImage)),
+                Transform = transformGroup
+            };
+            _flightLayerVisual.Children.Add(piece2DVis);
+
+            translate2D.BeginAnimation(TranslateTransform3D.OffsetXProperty, animX);
+            translate2D.BeginAnimation(TranslateTransform3D.OffsetZProperty, animZ);
+
+            var scalePulse = new DoubleAnimationUsingKeyFrames();
+            scalePulse.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            scalePulse.KeyFrames.Add(new EasingDoubleKeyFrame(1.20, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(MoveFlightDurationMs * 0.5)),
+                new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+            scalePulse.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(MoveFlightDurationMs)),
+                new QuadraticEase { EasingMode = EasingMode.EaseIn }));
+
+            scale.BeginAnimation(ScaleTransform3D.ScaleXProperty, scalePulse);
+            scale.BeginAnimation(ScaleTransform3D.ScaleZProperty, scalePulse);
+            return;
+        }
+
+        var translate = new TranslateTransform3D(x1, 0, z1);
+        var pieceVis = new ModelVisual3D
+        {
+            Content = BuildPieceModel(piece, isClassicSet, isWhiteBottom),
+            Transform = translate
+        };
+        _flightLayerVisual.Children.Add(pieceVis);
+
+        var shadowTranslate = new TranslateTransform3D(x1, 0, z1);
+        var shadowVis = new ModelVisual3D
+        {
+            Content = new GeometryModel3D(_shadowQuadMesh, _shadowMat),
+            Transform = shadowTranslate
+        };
+        _flightLayerVisual.Children.Add(shadowVis);
+
+        translate.BeginAnimation(TranslateTransform3D.OffsetXProperty, animX);
+        translate.BeginAnimation(TranslateTransform3D.OffsetZProperty, animZ);
+        shadowTranslate.BeginAnimation(TranslateTransform3D.OffsetXProperty, animX);
+        shadowTranslate.BeginAnimation(TranslateTransform3D.OffsetZProperty, animZ);
+
+        var liftAnim = new DoubleAnimationUsingKeyFrames();
+        liftAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        liftAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.82, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(MoveFlightDurationMs * 0.5)),
+            new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+        liftAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(MoveFlightDurationMs)),
+            new QuadraticEase { EasingMode = EasingMode.EaseIn }));
+
+        translate.BeginAnimation(TranslateTransform3D.OffsetYProperty, liftAnim);
     }
 
     private async void OnEngineMoveLandingFlashRequested(EngineMoveVisual visual)
     {
         int currentGen = ++_flashGeneration;
-        ImpactFlashCanvas.Children.Clear();
+        _flashLayerVisual.Children.Clear();
 
         var arrow = visual.Arrow;
-        double tileX = arrow.ToVisualCol * TileSize;
-        double tileY = arrow.ToVisualRow * TileSize;
-        double centerX = tileX + TileSize / 2.0;
-        double centerY = tileY + TileSize / 2.0;
+        var (tx, tz) = GetSquareCenter(arrow.ToVisualRow, arrow.ToVisualCol);
 
         Color accentColor = arrow.IsCapture
             ? Color.FromRgb(239, 68, 68)
             : Color.FromRgb(245, 206, 78);
 
-        // 1. Krótki błysk całego pola docelowego
-        var squareFlash = new Rectangle
-        {
-            Width = TileSize,
-            Height = TileSize,
-            Fill = new SolidColorBrush(Color.FromArgb(145, accentColor.R, accentColor.G, accentColor.B)),
-            Opacity = 0.85
-        };
-        Canvas.SetLeft(squareFlash, tileX);
-        Canvas.SetTop(squareFlash, tileY);
-        ImpactFlashCanvas.Children.Add(squareFlash);
+        var ringBrush = new SolidColorBrush(accentColor) { Opacity = 0.95 };
+        var ringScale = new ScaleTransform3D(0.45, 1.0, 0.45);
+        var transformGroup = new Transform3DGroup();
+        transformGroup.Children.Add(ringScale);
+        transformGroup.Children.Add(new TranslateTransform3D(tx, 0, tz));
 
-        squareFlash.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0.85, 0.0, TimeSpan.FromMilliseconds(420))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            });
-
-        // 2. Rozchodzący się pierścień uderzenia
-        const double ringBaseSize = 84.0;
-        var ringScale = new ScaleTransform(0.45, 0.45);
-        var ring = new Ellipse
+        var ringVis = new ModelVisual3D
         {
-            Width = ringBaseSize,
-            Height = ringBaseSize,
-            Stroke = new SolidColorBrush(accentColor),
-            StrokeThickness = arrow.IsCapture ? 7.0 : 5.5,
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = ringScale,
-            Opacity = 0.95
+            Content = new GeometryModel3D(
+                ChessPieceMeshFactory.CreateFlatRing(0.32, 0.48, 0.034),
+                new DiffuseMaterial(ringBrush)),
+            Transform = transformGroup
         };
-        Canvas.SetLeft(ring, centerX - ringBaseSize / 2.0);
-        Canvas.SetTop(ring, centerY - ringBaseSize / 2.0);
-        ImpactFlashCanvas.Children.Add(ring);
+        _flashLayerVisual.Children.Add(ringVis);
 
         var expandEase = new CubicEase { EasingMode = EasingMode.EaseOut };
-        ringScale.BeginAnimation(ScaleTransform.ScaleXProperty,
-            new DoubleAnimation(0.45, 1.55, TimeSpan.FromMilliseconds(480)) { EasingFunction = expandEase });
-        ringScale.BeginAnimation(ScaleTransform.ScaleYProperty,
-            new DoubleAnimation(0.45, 1.55, TimeSpan.FromMilliseconds(480)) { EasingFunction = expandEase });
-        ring.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0.95, 0.0, TimeSpan.FromMilliseconds(480)) { EasingFunction = expandEase });
+        var scaleAnim = new DoubleAnimation(0.45, 1.65, TimeSpan.FromMilliseconds(480)) { EasingFunction = expandEase };
+        var fadeAnim = new DoubleAnimation(0.95, 0.0, TimeSpan.FromMilliseconds(480)) { EasingFunction = expandEase };
+
+        ringScale.BeginAnimation(ScaleTransform3D.ScaleXProperty, scaleAnim);
+        ringScale.BeginAnimation(ScaleTransform3D.ScaleZProperty, scaleAnim);
+        ringBrush.BeginAnimation(Brush.OpacityProperty, fadeAnim);
 
         await Task.Delay(520);
         if (_flashGeneration == currentGen)
-            ImpactFlashCanvas.Children.Clear();
+            _flashLayerVisual.Children.Clear();
     }
 
     private void OnClearVisualEffectsRequested()
     {
-        _flashGeneration++;
         _arrowGeneration++;
-        AnimationCanvas.Children.Clear();
-        ImpactFlashCanvas.Children.Clear();
-        PersistentArrowCanvas.Children.Clear();
+        _flashGeneration++;
+        _arrowLayerVisual.Children.Clear();
+        _flightLayerVisual.Children.Clear();
+        _flashLayerVisual.Children.Clear();
     }
 
-    private void AddOriginHalo(int vr, int vc, bool isCapture)
+    private static (double X, double Z) GetSquareCenter(int vr, int vc)
     {
-        double size = TileSize - 10.0;
-        Color color = isCapture ? Color.FromRgb(235, 110, 80) : Color.FromRgb(245, 206, 78);
-
-        var halo = new Ellipse
-        {
-            Width = size,
-            Height = size,
-            Stroke = new SolidColorBrush(color),
-            StrokeThickness = 4.0,
-            Opacity = 0.9
-        };
-        Canvas.SetLeft(halo, vc * TileSize + 5.0);
-        Canvas.SetTop(halo, vr * TileSize + 5.0);
-        AnimationCanvas.Children.Add(halo);
-
-        halo.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0.9, 0.0, TimeSpan.FromMilliseconds(460)));
+        return (vc - 3.5, vr - 3.5);
     }
 
-    private void AddSlidingPiece(ImageSource pieceImage, int fromVr, int fromVc, int toVr, int toVc)
+    private static Material CreateHighGlossLacquerMaterial(BitmapSource texture, byte specularOpacity, double specularPower)
     {
-        double startX = fromVc * TileSize + 4.0;
-        double startY = fromVr * TileSize + 4.0;
-        double endX = toVc * TileSize + 4.0;
-        double endY = toVr * TileSize + 4.0;
-
-        var scale = new ScaleTransform(1.0, 1.0);
-        var img = new Image
+        var brush = new ImageBrush(texture)
         {
-            Source = pieceImage,
-            Width = TileSize - 8.0,
-            Height = TileSize - 8.0,
-            Stretch = Stretch.Uniform,
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = scale,
-            Effect = new DropShadowEffect
-            {
-                Color = Colors.Black,
-                BlurRadius = 18,
-                ShadowDepth = 8,
-                Opacity = 0.72
-            }
+            Stretch = Stretch.Fill,
+            TileMode = TileMode.None
         };
-        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+        brush.Freeze();
 
-        Canvas.SetLeft(img, startX);
-        Canvas.SetTop(img, startY);
-        AnimationCanvas.Children.Add(img);
-
-        var slideEase = new CubicEase { EasingMode = EasingMode.EaseInOut };
-        img.BeginAnimation(Canvas.LeftProperty,
-            new DoubleAnimation(startX, endX, TimeSpan.FromMilliseconds(500)) { EasingFunction = slideEase });
-        img.BeginAnimation(Canvas.TopProperty,
-            new DoubleAnimation(startY, endY, TimeSpan.FromMilliseconds(500)) { EasingFunction = slideEase });
-
-        var liftAnim = new DoubleAnimationUsingKeyFrames();
-        liftAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-        liftAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.24, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(250)),
-            new QuadraticEase { EasingMode = EasingMode.EaseOut }));
-        liftAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(500)),
-            new QuadraticEase { EasingMode = EasingMode.EaseIn }));
-
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, liftAnim);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, liftAnim);
+        var group = new MaterialGroup();
+        group.Children.Add(new DiffuseMaterial(brush));
+        group.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromArgb((byte)(specularOpacity / 3), 255, 240, 210)), 26));
+        group.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromArgb(specularOpacity, 255, 252, 244)), specularPower));
+        group.Freeze();
+        return group;
     }
 
-    private static Polygon BuildArrowHead(
-        double tipX, double tipY,
-        double ux, double uy,
-        double px, double py,
-        double headLen, double headHalfWidth,
-        Color color)
+    private static Material CreateGlossMaterial(Color baseColor, Color specularColor, double specularPower)
     {
-        return new Polygon
-        {
-            Fill = new SolidColorBrush(color),
-            Points = new PointCollection
-            {
-                new Point(tipX, tipY),
-                new Point(tipX - ux * headLen + px * headHalfWidth, tipY - uy * headLen + py * headHalfWidth),
-                new Point(tipX - ux * headLen - px * headHalfWidth, tipY - uy * headLen - py * headHalfWidth)
-            }
-        };
+        var group = new MaterialGroup();
+        group.Children.Add(new DiffuseMaterial(new SolidColorBrush(baseColor)));
+        group.Children.Add(new SpecularMaterial(new SolidColorBrush(specularColor), specularPower));
+        group.Freeze();
+        return group;
+    }
+
+    private static Material CreateFlatMaterial(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        var mat = new DiffuseMaterial(brush);
+        mat.Freeze();
+        return mat;
     }
 }

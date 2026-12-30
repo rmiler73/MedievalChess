@@ -7,7 +7,17 @@
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<UseWPF>true</UseWPF>
-	</PropertyGroup>	
+	</PropertyGroup>
+
+	<ItemGroup>
+	  <None Remove="Assets\Images\title_bg.jpeg" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <Content Include="Assets\Images\title_bg.jpeg">
+	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+	  </Content>
+	</ItemGroup>	
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
