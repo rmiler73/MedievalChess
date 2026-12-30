@@ -1,0 +1,36 @@
+# Visual Studio & .NET
+.vs/
+bin/
+obj/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.log
+*.nupkg
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Stockfish binary (download separately into Assets/Engines/stockfish.exe)
+**/Assets/Engines/*.exe
+!**/Assets/Engines/.gitkeep
+
+# Generated TTS audio cache
+**/Assets/Audio/Cache/*
+!**/Assets/Audio/Cache/.gitkeep
+
+# Local SQLite databases (game archive)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local settings & secrets (API keys for online TTS)
+*.secrets.json
+user_settings.json
+appsettings.local.json
+.env

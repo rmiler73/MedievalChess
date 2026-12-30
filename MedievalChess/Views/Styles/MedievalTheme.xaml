@@ -1,0 +1,177 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Paleta średniowieczna: ciemny dąb, kamień zamkowy, pergamin i stare złoto -->
+    <Color x:Key="CastleBgDark">#14100C</Color>
+    <Color x:Key="CastleBgMid">#211812</Color>
+    <Color x:Key="OakPanelColor">#2B1E16</Color>
+    <Color x:Key="OakPanelLight">#3A291E</Color>
+    <Color x:Key="AntiqueGold">#D4AF37</Color>
+    <Color x:Key="BurnishedGold">#9E7B23</Color>
+    <Color x:Key="ParchmentLight">#F2E5C6</Color>
+    <Color x:Key="ParchmentMuted">#C7B28E</Color>
+    <Color x:Key="CrimsonAccent">#8B1E1E</Color>
+    <Color x:Key="CrimsonHover">#A82828</Color>
+
+    <LinearGradientBrush x:Key="CastleBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#1B130E" Offset="0"/>
+        <GradientStop Color="#120D0A" Offset="0.5"/>
+        <GradientStop Color="#1F1610" Offset="1"/>
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="PanelBackgroundBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#2D2017" Offset="0"/>
+        <GradientStop Color="#201610" Offset="1"/>
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="GoldBorderBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#E8C96D" Offset="0"/>
+        <GradientStop Color="#A88228" Offset="0.5"/>
+        <GradientStop Color="#6E5214" Offset="1"/>
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="ParchmentTextBrush" Color="{StaticResource ParchmentLight}"/>
+    <SolidColorBrush x:Key="MutedTextBrush" Color="{StaticResource ParchmentMuted}"/>
+    <SolidColorBrush x:Key="GoldTextBrush" Color="{StaticResource AntiqueGold}"/>
+
+    <FontFamily x:Key="MedievalHeadingFont">Palatino Linotype, Georgia, Cambria, Serif</FontFamily>
+    <FontFamily x:Key="MedievalBodyFont">Georgia, Cambria, Segoe UI</FontFamily>
+
+    <!-- Panel zamkowy ze złotą ramką -->
+    <Style x:Key="MedievalPanelStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource PanelBackgroundBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource GoldBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="Padding" Value="16"/>
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.6" Color="Black"/>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Przycisk główny (złoto-dębowy) -->
+    <Style x:Key="MedievalButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource MedievalHeadingFont}"/>
+        <Setter Property="FontSize" Value="15"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="Foreground" Value="{StaticResource ParchmentTextBrush}"/>
+        <Setter Property="Padding" Value="14,10"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#4B3423" Offset="0"/>
+                    <GradientStop Color="#312015" Offset="1"/>
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush" Value="{StaticResource GoldBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background">
+                                <Setter.Value>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#66472F" Offset="0"/>
+                                        <GradientStop Color="#432C1C" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Setter.Value>
+                            </Setter>
+                            <Setter Property="Foreground" Value="#FFF6DE"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#25180F"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Przycisk wyróżniony (karmazynowy — np. Nowa Partia / Podpowiedź) -->
+    <Style x:Key="MedievalPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource MedievalButtonStyle}">
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#9E2626" Offset="0"/>
+                    <GradientStop Color="#6B1515" Offset="1"/>
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background">
+                                <Setter.Value>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#BA3030" Offset="0"/>
+                                        <GradientStop Color="#821B1B" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#541010"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- CheckBox w stylu pergaminowo-złotym -->
+    <Style x:Key="MedievalCheckBoxStyle" TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{StaticResource ParchmentTextBrush}"/>
+        <Setter Property="FontFamily" Value="{StaticResource MedievalBodyFont}"/>
+        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Margin" Value="0,4"/>
+    </Style>
+
+    <!-- RadioButton -->
+    <Style x:Key="MedievalRadioButtonStyle" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource ParchmentTextBrush}"/>
+        <Setter Property="FontFamily" Value="{StaticResource MedievalBodyFont}"/>
+        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+
+    <!-- Etykieta sekcji -->
+    <Style x:Key="SectionLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource MedievalHeadingFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="Foreground" Value="{StaticResource GoldTextBrush}"/>
+        <Setter Property="Margin" Value="0,10,0,5"/>
+    </Style>
+
+</ResourceDictionary>
