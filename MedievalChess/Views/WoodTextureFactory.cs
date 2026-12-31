@@ -1,5 +1,4 @@
-﻿using System.IO;
-using System.Windows.Media;
+﻿using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace MedievalChess.Views;
@@ -8,13 +7,10 @@ public static class WoodTextureFactory
 {
     public const double BoardHalfExtent = 4.78;
 
-    private static readonly string[] FloorImageExtensions = [".png", ".jpg", ".jpeg"];
-
     private static BitmapSource[]? _lightTileTextures;
     private static BitmapSource[]? _darkTileTextures;
     private static BitmapSource? _marquetryFrameTopTexture;
     private static BitmapSource? _frameSideWoodTexture;
-    private static BitmapSource? _manuscriptFloorTexture;
 
     public static IReadOnlyList<BitmapSource> GetLightTileTextures()
     {
@@ -73,282 +69,13 @@ public static class WoodTextureFactory
     }
 
     public static BitmapSource GetMarquetryFrameTopTexture()
-    {
-        return _marquetryFrameTopTexture ??= CreateMarquetryFrameTopTexture(1024);
-    }
+        => _marquetryFrameTopTexture ??= CreateMarquetryFrameTopTexture(1024);
 
     public static BitmapSource GetFrameSideWoodTexture()
-    {
-        return _frameSideWoodTexture ??= CreateSideWalnutTexture(512, 128, seed: 1451);
-    }
+        => _frameSideWoodTexture ??= CreateSideWalnutTexture(512, 128, seed: 1451);
 
     public static BitmapSource GetManuscriptFloorTexture()
-    {
-        return _manuscriptFloorTexture ??= TryLoadCustomFloorTexture() ?? CreateManuscriptFloorTexture(1536);
-    }
-
-    private static BitmapSource? TryLoadCustomFloorTexture()
-    {
-        string[] baseDirs =
-        [
-            AppContext.BaseDirectory,
-            Directory.GetCurrentDirectory()
-        ];
-
-        string[] relativeFolders =
-        [
-            Path.Combine("Assets", "Textures"),
-            Path.Combine("Assets", "Images"),
-            "Assets"
-        ];
-
-        foreach (string baseDir in baseDirs.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            foreach (string folder in relativeFolders)
-            {
-                foreach (string ext in FloorImageExtensions)
-                {
-                    string candidate = Path.Combine(baseDir, folder, $"board_bg{ext}");
-                    if (!File.Exists(candidate))
-                        continue;
-
-                    BitmapSource? loaded = LoadAndToneFloorTexture(candidate);
-                    if (loaded is not null)
-                        return loaded;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static BitmapSource? LoadAndToneFloorTexture(string filePath)
-    {
-        try
-        {
-            var decoder = new BitmapImage();
-            decoder.BeginInit();
-            decoder.UriSource = new Uri(filePath, UriKind.Absolute);
-            decoder.CacheOption = BitmapCacheOption.OnLoad;
-            decoder.EndInit();
-            decoder.Freeze();
-
-            var bgra = new FormatConvertedBitmap(decoder, PixelFormats.Bgra32, null, 0);
-            bgra.Freeze();
-
-            int width = bgra.PixelWidth;
-            int height = bgra.PixelHeight;
-            if (width <= 0 || height <= 0)
-                return null;
-
-            int stride = width * 4;
-            byte[] pixels = new byte[height * stride];
-            bgra.CopyPixels(pixels, stride, 0);
-
-            // Delikatne przyciemnienie ryciny (tło ma wspierać szachownicę, nie konkurować z nią)
-            // oraz miękkie wygaszenie zewnętrznych krawędzi do pełnej przezroczystości
-            const double brightness = 0.62;
-            const double featherSpan = 0.06;
-
-            for (int py = 0; py < height; py++)
-            {
-                double ny = (py + 0.5) / height;
-                double edgeY = Math.Min(ny, 1.0 - ny);
-
-                for (int px = 0; px < width; px++)
-                {
-                    double nx = (px + 0.5) / width;
-                    double edgeX = Math.Min(nx, 1.0 - nx);
-                    double edgeDist = Math.Min(edgeX, edgeY);
-
-                    double alphaFade = edgeDist < featherSpan
-                        ? Smoothstep(0.0, featherSpan, edgeDist)
-                        : 1.0;
-
-                    int idx = py * stride + px * 4;
-                    double b = pixels[idx];
-                    double g = pixels[idx + 1];
-                    double r = pixels[idx + 2];
-                    double srcA = pixels[idx + 3] / 255.0;
-
-                    double finalA = srcA * alphaFade;
-                    double mul = brightness * finalA;
-
-                    pixels[idx] = ClampByte(b * mul);
-                    pixels[idx + 1] = ClampByte(g * mul);
-                    pixels[idx + 2] = ClampByte(r * mul);
-                    pixels[idx + 3] = ClampByte(finalA * 255.0);
-                }
-            }
-
-            var toned = BitmapSource.Create(width, height, 96.0, 96.0, PixelFormats.Pbgra32, null, pixels, stride);
-            toned.Freeze();
-            return toned;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static BitmapSource CreateManuscriptFloorTexture(int size)
-    {
-        // Zapasowe tło proceduralne (gdy brak pliku Assets\Textures\board_bg.*) — bez siatki/kratki
-        var bgBrush = new RadialGradientBrush
-        {
-            Center = new System.Windows.Point(0.5, 0.46),
-            GradientOrigin = new System.Windows.Point(0.5, 0.46),
-            RadiusX = 0.56,
-            RadiusY = 0.56
-        };
-        bgBrush.GradientStops.Add(new GradientStop(Color.FromRgb(82, 67, 50), 0.0));
-        bgBrush.GradientStops.Add(new GradientStop(Color.FromRgb(48, 38, 29), 0.54));
-        bgBrush.GradientStops.Add(new GradientStop(Color.FromRgb(14, 10, 8), 1.0));
-        bgBrush.Freeze();
-
-        var inkBrush = new SolidColorBrush(Color.FromArgb(72, 178, 152, 102));
-        inkBrush.Freeze();
-        var inkPen = new Pen(inkBrush, 2.4);
-        inkPen.Freeze();
-
-        var faintInkBrush = new SolidColorBrush(Color.FromArgb(44, 158, 134, 92));
-        faintInkBrush.Freeze();
-        var faintInkPen = new Pen(faintInkBrush, 1.3);
-        faintInkPen.Freeze();
-
-        var crimsonTint = new SolidColorBrush(Color.FromArgb(28, 132, 46, 38));
-        crimsonTint.Freeze();
-
-        var sageTint = new SolidColorBrush(Color.FromArgb(24, 74, 96, 72));
-        sageTint.Freeze();
-
-        var goldTint = new SolidColorBrush(Color.FromArgb(34, 186, 152, 88));
-        goldTint.Freeze();
-
-        var dv = new DrawingVisual();
-        using (DrawingContext dc = dv.RenderOpen())
-        {
-            dc.DrawRectangle(bgBrush, null, new System.Windows.Rect(0, 0, size, size));
-
-            // Podwójna bordiura rękopisu wokół szachownicy
-            double outer = size * 0.075;
-            double inner = size * 0.115;
-            dc.DrawRectangle(null, inkPen, new System.Windows.Rect(outer, outer, size - outer * 2, size - outer * 2));
-            dc.DrawRectangle(null, faintInkPen, new System.Windows.Rect(inner, inner, size - inner * 2, size - inner * 2));
-
-            // Wewnętrzna ramka plecionkowa bliżej pola gry
-            double innerFrame = size * 0.22;
-            dc.DrawRectangle(null, inkPen, new System.Windows.Rect(innerFrame, innerFrame, size - innerFrame * 2, size - innerFrame * 2));
-            dc.DrawRectangle(null, faintInkPen, new System.Windows.Rect(innerFrame + 18, innerFrame + 18, size - (innerFrame + 18) * 2, size - (innerFrame + 18) * 2));
-
-            // Ornament wici roślinnej (akant / winorośl) wzdłuż 4 boków
-            double bandMid = (outer + inner) * 0.5;
-            int lobes = 18;
-            double span = (size - inner * 2) / lobes;
-
-            for (int i = 0; i < lobes; i++)
-            {
-                double x0 = inner + i * span;
-                double cx = x0 + span * 0.5;
-
-                DrawScrollArc(dc, inkPen, x0, bandMid, cx, bandMid - 24, x0 + span, bandMid);
-                DrawScrollArc(dc, inkPen, x0, size - bandMid, cx, size - bandMid + 24, x0 + span, size - bandMid);
-                dc.DrawEllipse(i % 2 == 0 ? crimsonTint : sageTint, faintInkPen, new System.Windows.Point(cx, bandMid), 9, 5.5);
-                dc.DrawEllipse(i % 2 == 0 ? sageTint : crimsonTint, faintInkPen, new System.Windows.Point(cx, size - bandMid), 9, 5.5);
-
-                double y0 = inner + i * span;
-                double cy = y0 + span * 0.5;
-                DrawScrollArc(dc, inkPen, bandMid, y0, bandMid - 24, cy, bandMid, y0 + span);
-                DrawScrollArc(dc, inkPen, size - bandMid, y0, size - bandMid + 24, cy, size - bandMid, y0 + span);
-                dc.DrawEllipse(i % 2 == 0 ? sageTint : crimsonTint, faintInkPen, new System.Windows.Point(bandMid, cy), 5.5, 9);
-                dc.DrawEllipse(i % 2 == 0 ? crimsonTint : sageTint, faintInkPen, new System.Windows.Point(size - bandMid, cy), 5.5, 9);
-            }
-
-            System.Windows.Point[] corners =
-            [
-                new(outer, outer),
-                new(size - outer, outer),
-                new(size - outer, size - outer),
-                new(outer, size - outer)
-            ];
-            foreach (var c in corners)
-                DrawGothicRosette(dc, inkPen, faintInkPen, goldTint, c, radius: 70);
-
-            DrawHeraldicShield(dc, inkPen, faintInkPen, crimsonTint, new System.Windows.Point(size * 0.168, size * 0.50), 52);
-            DrawHeraldicShield(dc, inkPen, faintInkPen, goldTint, new System.Windows.Point(size * 0.832, size * 0.50), 52);
-            DrawHeraldicShield(dc, inkPen, faintInkPen, sageTint, new System.Windows.Point(size * 0.50, size * 0.168), 46);
-            DrawHeraldicShield(dc, inkPen, faintInkPen, crimsonTint, new System.Windows.Point(size * 0.50, size * 0.832), 46);
-        }
-
-        var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(dv);
-        rtb.Freeze();
-        return rtb;
-    }
-
-    private static void DrawScrollArc(
-        DrawingContext dc,
-        Pen pen,
-        double x0, double y0,
-        double cx, double cy,
-        double x1, double y1)
-    {
-        var geom = new PathGeometry();
-        var fig = new PathFigure { StartPoint = new System.Windows.Point(x0, y0), IsClosed = false };
-        fig.Segments.Add(new QuadraticBezierSegment(new System.Windows.Point(cx, cy), new System.Windows.Point(x1, y1), true));
-        geom.Figures.Add(fig);
-        dc.DrawGeometry(null, pen, geom);
-    }
-
-    private static void DrawGothicRosette(
-        DrawingContext dc,
-        Pen pen,
-        Pen faintPen,
-        Brush fill,
-        System.Windows.Point center,
-        double radius)
-    {
-        dc.DrawEllipse(fill, pen, center, radius, radius);
-        dc.DrawEllipse(null, faintPen, center, radius * 0.62, radius * 0.62);
-
-        for (int i = 0; i < 8; i++)
-        {
-            double a = i * Math.PI / 4.0;
-            var tip = new System.Windows.Point(center.X + Math.Cos(a) * radius * 0.88, center.Y + Math.Sin(a) * radius * 0.88);
-            dc.DrawLine(faintPen, center, tip);
-        }
-    }
-
-    private static void DrawHeraldicShield(
-        DrawingContext dc,
-        Pen pen,
-        Pen faintPen,
-        Brush fill,
-        System.Windows.Point center,
-        double size)
-    {
-        double hw = size * 0.72;
-        double hh = size;
-        var geom = new PathGeometry();
-        var fig = new PathFigure
-        {
-            StartPoint = new System.Windows.Point(center.X - hw, center.Y - hh * 0.75),
-            IsClosed = true
-        };
-        fig.Segments.Add(new LineSegment(new System.Windows.Point(center.X + hw, center.Y - hh * 0.75), true));
-        fig.Segments.Add(new LineSegment(new System.Windows.Point(center.X + hw, center.Y + hh * 0.1), true));
-        fig.Segments.Add(new QuadraticBezierSegment(
-            new System.Windows.Point(center.X + hw * 0.45, center.Y + hh * 0.88),
-            new System.Windows.Point(center.X, center.Y + hh), true));
-        fig.Segments.Add(new QuadraticBezierSegment(
-            new System.Windows.Point(center.X - hw * 0.45, center.Y + hh * 0.88),
-            new System.Windows.Point(center.X - hw, center.Y + hh * 0.1), true));
-        geom.Figures.Add(fig);
-
-        dc.DrawGeometry(fill, pen, geom);
-        dc.DrawLine(faintPen, new System.Windows.Point(center.X, center.Y - hh * 0.72), new System.Windows.Point(center.X, center.Y + hh * 0.94));
-        dc.DrawLine(faintPen, new System.Windows.Point(center.X - hw * 0.95, center.Y - hh * 0.15), new System.Windows.Point(center.X + hw * 0.95, center.Y - hh * 0.15));
-    }
+        => BoardFloorTextureLoader.GetManuscriptFloorTexture();
 
     private static BitmapSource CreateInlaidTileTexture(
         int size,
@@ -400,21 +127,15 @@ public static class WoodTextureFactory
                     b = Lerp(b, poreB, p);
                 }
 
-                double shade = 1.0;
-                if (edgeDist < 1.8)
-                {
-                    shade = 0.78 + 0.22 * (edgeDist / 1.8);
-                }
-                else if (edgeDist < 5.0)
-                {
-                    double bevel = (edgeDist - 1.8) / 3.2;
-                    shade = 0.98 + 0.02 * bevel;
-                }
+                double shade = edgeDist < 1.8
+                    ? 0.78 + 0.22 * (edgeDist / 1.8)
+                    : edgeDist < 5.0
+                        ? 0.98 + 0.02 * ((edgeDist - 1.8) / 3.2)
+                        : 1.0;
 
                 double dx = nx - 0.5;
                 double dy = ny - 0.5;
-                double vignette = 1.0 - (dx * dx + dy * dy) * 0.05;
-                double mul = shade * vignette;
+                double mul = shade * (1.0 - (dx * dx + dy * dy) * 0.05);
 
                 int idx = (py * size + px) * 4;
                 pixels[idx] = ClampByte(b * mul);
@@ -444,7 +165,6 @@ public static class WoodTextureFactory
                 double d = Math.Max(ax, az);
 
                 int idx = (py * size + px) * 4;
-
                 if (d < 3.96)
                 {
                     pixels[idx] = 16;
@@ -462,25 +182,15 @@ public static class WoodTextureFactory
                 double r, g, b;
 
                 if (d < 4.042)
-                {
                     SampleEbony(along, d, out r, out g, out b);
-                }
                 else if (d < 4.082)
-                {
                     SampleInlayMaple(along * 1.4, d * 4.0, 201, out r, out g, out b);
-                }
                 else if (d < 4.212)
-                {
                     SampleIntarsiaBand(along, (d - 4.082) / 0.130, miterDist, out r, out g, out b);
-                }
                 else if (d < 4.248)
-                {
                     SampleInlayMaple(along * 1.4, d * 4.0, 241, out r, out g, out b);
-                }
                 else if (d < 4.282)
-                {
                     SampleEbony(along, d, out r, out g, out b);
-                }
                 else if (d < 4.668)
                 {
                     SampleWalnutRail(along, acrossRail, isVerticalRail ? 311 : 419, out r, out g, out b);
@@ -511,20 +221,15 @@ public static class WoodTextureFactory
                 else
                 {
                     SampleWalnutRail(along, acrossRail, 607, out r, out g, out b);
-                    double bevelT = Math.Clamp((d - 4.696) / (BoardHalfExtent - 4.696), 0.0, 1.0);
-                    double dark = 0.80 - 0.30 * bevelT;
+                    double dark = 0.80 - 0.30 * Math.Clamp((d - 4.696) / (BoardHalfExtent - 4.696), 0.0, 1.0);
                     r *= dark;
                     g *= dark;
                     b *= dark;
                 }
 
-                double seamShade = 1.0;
-                if (Math.Abs(d - 4.042) < 0.008 || Math.Abs(d - 4.082) < 0.007 ||
-                    Math.Abs(d - 4.212) < 0.007 || Math.Abs(d - 4.248) < 0.007 ||
-                    Math.Abs(d - 4.282) < 0.008 || Math.Abs(d - 4.668) < 0.008)
-                {
-                    seamShade = 0.85;
-                }
+                double seamShade = (Math.Abs(d - 4.042) < 0.008 || Math.Abs(d - 4.082) < 0.007 ||
+                                    Math.Abs(d - 4.212) < 0.007 || Math.Abs(d - 4.248) < 0.007 ||
+                                    Math.Abs(d - 4.282) < 0.008 || Math.Abs(d - 4.668) < 0.008) ? 0.85 : 1.0;
 
                 pixels[idx] = ClampByte(b * seamShade);
                 pixels[idx + 1] = ClampByte(g * seamShade);
@@ -543,17 +248,16 @@ public static class WoodTextureFactory
         for (int py = 0; py < height; py++)
         {
             double ny = (py + 0.5) / height;
-            double verticalShade = 1.03 - ny * 0.32;
+            double mul = (1.03 - ny * 0.32) * 0.84;
 
             for (int px = 0; px < width; px++)
             {
-                double nx = (px + 0.5) / width;
-                SampleWalnutRail(nx * 6.0, ny * 1.1, seed, out double r, out double g, out double b);
+                SampleWalnutRail((px + 0.5) / width * 6.0, ny * 1.1, seed, out double r, out double g, out double b);
 
                 int idx = (py * width + px) * 4;
-                pixels[idx] = ClampByte(b * verticalShade * 0.84);
-                pixels[idx + 1] = ClampByte(g * verticalShade * 0.84);
-                pixels[idx + 2] = ClampByte(r * verticalShade * 0.84);
+                pixels[idx] = ClampByte(b * mul);
+                pixels[idx + 1] = ClampByte(g * mul);
+                pixels[idx + 2] = ClampByte(r * mul);
                 pixels[idx + 3] = 255;
             }
         }
@@ -569,12 +273,9 @@ public static class WoodTextureFactory
             return;
         }
 
-        const double period = 0.25;
-        double scaled = along / period;
+        double scaled = along / 0.25;
         int cellIdx = (int)Math.Floor(scaled);
-        double t = scaled - cellIdx;
-
-        double manhattan = Math.Abs(t - 0.5) * 2.0 + Math.Abs(across - 0.5) * 2.0;
+        double manhattan = Math.Abs(scaled - cellIdx - 0.5) * 2.0 + Math.Abs(across - 0.5) * 2.0;
 
         if (manhattan < 0.84)
         {
@@ -596,68 +297,44 @@ public static class WoodTextureFactory
 
     private static void ApplyCornerRosette(double rx, double rz, double rad, ref double r, ref double g, ref double b)
     {
-        if (rad > 0.142)
-        {
-            SampleEbony(rx * 8.0, rz * 8.0, out r, out g, out b);
-            return;
-        }
-
-        if (rad > 0.128)
-        {
-            SampleInlayMaple(rx * 8.0, rz * 8.0, 911, out r, out g, out b);
-            return;
-        }
-
-        if (rad > 0.118)
-        {
-            SampleEbony(rx * 8.0, rz * 8.0, out r, out g, out b);
-            return;
-        }
+        if (rad > 0.142) { SampleEbony(rx * 8.0, rz * 8.0, out r, out g, out b); return; }
+        if (rad > 0.128) { SampleInlayMaple(rx * 8.0, rz * 8.0, 911, out r, out g, out b); return; }
+        if (rad > 0.118) { SampleEbony(rx * 8.0, rz * 8.0, out r, out g, out b); return; }
 
         double ang = Math.Atan2(rz, rx);
         if (ang < 0) ang += Math.PI * 2.0;
 
-        double sectorSize = Math.PI * 0.25;
+        const double sectorSize = Math.PI * 0.25;
         int sector = (int)(ang / sectorSize) % 8;
         double localAng = (ang - sector * sectorSize) / sectorSize;
-
         double distFromAxis = Math.Min(localAng, 1.0 - localAng) * 2.0;
-        double maxRadius = (sector % 2 == 0)
+        double maxRadius = sector % 2 == 0
             ? Lerp(0.116, 0.036, distFromAxis)
             : Lerp(0.088, 0.032, distFromAxis);
 
         if (rad <= maxRadius)
         {
-            bool lightHalf = localAng < 0.5;
-            if (lightHalf)
+            if (localAng < 0.5)
                 SampleInlayMaple(rx * 12.0, rz * 12.0, 947, out r, out g, out b);
             else
                 SampleMahogany(rx * 12.0, rz * 12.0, 967, out r, out g, out b);
         }
         else
         {
-            r = 46;
-            g = 27;
-            b = 16;
+            r = 46; g = 27; b = 16;
         }
 
         if (rad < 0.018)
         {
-            r = 224;
-            g = 186;
-            b = 114;
+            r = 224; g = 186; b = 114;
         }
     }
 
     private static void SampleWalnutRail(double along, double across, int seed, out double r, out double g, out double b)
     {
-        double warp = Fbm(along * 0.40, across * 1.5, seed) * 0.55;
-        double ringPos = across * 4.5 + warp;
+        double ringPos = across * 4.5 + Fbm(along * 0.40, across * 1.5, seed) * 0.55;
         double frac = ringPos - Math.Floor(ringPos);
-        double ring = frac < 0.68
-            ? Smoothstep(0.0, 0.68, frac)
-            : 1.0 - Smoothstep(0.68, 1.0, frac);
-
+        double ring = frac < 0.68 ? Smoothstep(0.0, 0.68, frac) : 1.0 - Smoothstep(0.68, 1.0, frac);
         double tone = Fbm(along * 0.25, across * 0.7, seed + 53) * 0.06 - 0.03;
 
         r = Lerp(68.0, 59.0, ring) + tone * 12.0;
@@ -691,17 +368,13 @@ public static class WoodTextureFactory
 
     private static double Fbm(double x, double y, int seed)
     {
-        double sum = 0.0;
-        double amp = 0.55;
-        double freq = 1.0;
-
+        double sum = 0.0, amp = 0.55, freq = 1.0;
         for (int i = 0; i < 3; i++)
         {
             sum += ValueNoise(x * freq, y * freq, seed + i * 79) * amp;
             freq *= 2.07;
             amp *= 0.48;
         }
-
         return sum;
     }
 
@@ -709,20 +382,13 @@ public static class WoodTextureFactory
     {
         int x0 = (int)Math.Floor(x);
         int y0 = (int)Math.Floor(y);
-        double tx = x - x0;
-        double ty = y - y0;
-
+        double tx = x - x0, ty = y - y0;
         double sx = tx * tx * (3.0 - 2.0 * tx);
         double sy = ty * ty * (3.0 - 2.0 * ty);
 
-        double n00 = Hash01(x0, y0, seed);
-        double n10 = Hash01(x0 + 1, y0, seed);
-        double n01 = Hash01(x0, y0 + 1, seed);
-        double n11 = Hash01(x0 + 1, y0 + 1, seed);
-
-        double nx0 = n00 + (n10 - n00) * sx;
-        double nx1 = n01 + (n11 - n01) * sx;
-        return nx0 + (nx1 - nx0) * sy;
+        double nx0 = Lerp(Hash01(x0, y0, seed), Hash01(x0 + 1, y0, seed), sx);
+        double nx1 = Lerp(Hash01(x0, y0 + 1, seed), Hash01(x0 + 1, y0 + 1, seed), sx);
+        return Lerp(nx0, nx1, sy);
     }
 
     private static double Hash01(int x, int y, int seed)
@@ -736,15 +402,15 @@ public static class WoodTextureFactory
         }
     }
 
-    private static double Smoothstep(double edge0, double edge1, double x)
+    internal static double Smoothstep(double edge0, double edge1, double x)
     {
         double t = Math.Clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
         return t * t * (3.0 - 2.0 * t);
     }
 
-    private static double Lerp(double a, double b, double t) => a + (b - a) * t;
+    internal static byte ClampByte(double value) => (byte)Math.Clamp((int)Math.Round(value), 0, 255);
 
-    private static byte ClampByte(double value) => (byte)Math.Clamp((int)Math.Round(value), 0, 255);
+    private static double Lerp(double a, double b, double t) => a + (b - a) * t;
 
     private static BitmapSource CreateFrozenBitmap(int width, int height, byte[] pixels)
     {
