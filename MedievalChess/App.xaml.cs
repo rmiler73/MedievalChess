@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using MedievalChess.Audio;
 using MedievalChess.Core;
 using MedievalChess.Engine;
+using MedievalChess.Input;
 using MedievalChess.Persistence;
 using MedievalChess.ViewModels;
 using MedievalChess.Views;
@@ -41,6 +42,9 @@ public partial class App : Application
         services.AddSingleton<IVoiceAnnouncer, VoiceAnnouncerService>();
         services.AddSingleton<ITitleMusicService, TitleMusicService>();
 
+        // Sterowanie padem Xbox (XInput)
+        services.AddSingleton<XboxGamepadService>();
+
         // Zasoby wizualne
         services.AddSingleton<PieceSetProvider>();
 
@@ -64,6 +68,7 @@ public partial class App : Application
             await Task.Delay(remainingMs);
 
         mainWindow.Show();
+        _serviceProvider.GetRequiredService<XboxGamepadService>().Start();
         await splash.FadeOutAndCloseAsync();
     }
 
