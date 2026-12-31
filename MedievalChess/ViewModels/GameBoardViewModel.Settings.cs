@@ -19,6 +19,8 @@ public sealed record MusicSourceOption(string Id, string Label, string Hint)
 
 public sealed partial class GameBoardViewModel
 {
+    public string AppVersionText => $"Wersja {AppVersionProvider.Current}";
+
     public IReadOnlyList<MusicSourceOption> TitleMusicSources { get; } =
     [
         new(TitleMusicService.SourceAncientFm, "Ancient FM — Średniowiecze i Renesans (Radio)", "Radio internetowe non-profit bez reklam: lutnie, harfy, muzyka dawna."),

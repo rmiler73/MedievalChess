@@ -423,6 +423,22 @@
             </StackPanel>
         </Grid>
 
+        <!-- LEWY DOLNY RÓG: Numer wersji aplikacji -->
+        <Border VerticalAlignment="Bottom"
+                HorizontalAlignment="Left"
+                Margin="28,0,0,24"
+                Background="#B818110C"
+                BorderBrush="#7A5B20"
+                BorderThickness="1.2"
+                CornerRadius="6"
+                Padding="12,6"
+                IsHitTestVisible="False">
+            <TextBlock Text="{Binding AppVersionText}"
+                       FontFamily="{StaticResource MedievalHeadingFont}"
+                       FontSize="12.5"
+                       Foreground="{StaticResource MutedTextBrush}"/>
+        </Border>
+
         <!-- PRAWY DOLNY RÓG: Średniowieczny suwak głośności -->
         <Border VerticalAlignment="Bottom"
                 HorizontalAlignment="Right"
