@@ -7,45 +7,33 @@
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<UseWPF>true</UseWPF>
+
+		<!-- Metadane pliku .exe (numerem wersji nadal zarządza Directory.Build.props) -->
+		<Product>Szachy</Product>
+		<Company>Dziadunio i EjAj</Company>
+
+		<!-- Pomija zbędne foldery językowe (.NET/WPF) w paczce publish, zostawiając PL i EN -->
+		<SatelliteResourceLanguages>pl;en</SatelliteResourceLanguages>
 	</PropertyGroup>
 
+	<!-- Jedna reguła dla wszystkich zasobów w Assets (obrazy, wideo, tekstury, dźwięki, silnik) -->
 	<ItemGroup>
-	  <None Remove="Assets\Images\splash_bg.jpeg" />
-	  <None Remove="Assets\Images\title_bg.jpeg" />
-	  <None Remove="Assets\Textures\board_bg.jpeg" />
-	  <None Remove="Assets\Video\title_bg.mp4" />
+		<None Remove="Assets\**\*" />
+		<Content Include="Assets\**\*">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+		</Content>
 	</ItemGroup>
 
 	<ItemGroup>
-	  <Content Include="Assets\Images\splash_bg.jpeg">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </Content>
-	  <Content Include="Assets\Images\title_bg.jpeg">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </Content>
-	  <Content Include="Assets\Textures\board_bg.jpeg">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </Content>
-	  <Content Include="Assets\Video\title_bg.mp4">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </Content>
-	</ItemGroup>	
-
-  <ItemGroup>
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
-    <PackageReference Include="NAudio" Version="3.4.0" />
-    <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
-    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.14.0.20261127" />
-    <PackageReference Include="OpenCvSharp4.WpfExtensions" Version="4.14.0.20261127" />
-    <PackageReference Include="System.Speech" Version="11.0.1" />
-  </ItemGroup>
-	
-	<ItemGroup>
-		<None Update="Assets\**\*">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
+		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+		<PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+		<PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+		<PackageReference Include="NAudio" Version="3.4.0" />
+		<PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
+		<PackageReference Include="OpenCvSharp4.runtime.win" Version="4.14.0.20261127" />
+		<PackageReference Include="OpenCvSharp4.WpfExtensions" Version="4.14.0.20261127" />
+		<PackageReference Include="System.Speech" Version="11.0.1" />
 	</ItemGroup>
 
 </Project>
